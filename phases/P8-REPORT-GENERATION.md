@@ -32,7 +32,7 @@ Synthesize 10-section main report + 7 auxiliary reports, must include complete P
 | P2 DFD Element Count | {actual_value} | P2_dfd_elements.yaml |
 | P3 Boundary Count | {actual_value} | P3_boundary_context.yaml |
 | P4 Gap Count | {actual_value} | P4_security_gaps.yaml |
-| P5 Threat Count | {actual_value} | P5_threat_inventory.yaml |
+| P5 Vulnerability Count | {actual_value} | P5_vulnerability_inventory.yaml |
 | P6 VR Count | {actual_value} | P6_validated_risks.yaml |
 | P6 POC Count | {actual_value} | P6_validated_risks.yaml → poc_details length |
 | P6 AC Count | {actual_value} | P6_validated_risks.yaml → attack_chains length |
@@ -69,7 +69,7 @@ cat .phase_working/{SESSION_ID}/data/P1_project_context.yaml
 cat .phase_working/{SESSION_ID}/data/P2_dfd_elements.yaml
 cat .phase_working/{SESSION_ID}/data/P3_boundary_context.yaml
 cat .phase_working/{SESSION_ID}/data/P4_security_gaps.yaml
-cat .phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml
+cat .phase_working/{SESSION_ID}/data/P5_vulnerability_inventory.yaml
 cat .phase_working/{SESSION_ID}/data/P6_validated_risks.yaml
 cat .phase_working/{SESSION_ID}/data/P7_mitigation_plan.yaml
 ```
@@ -212,7 +212,7 @@ Phase 8 CANNOT complete until:
 .phase_working/{SESSION_ID}/data/P2_dfd_elements.yaml
 .phase_working/{SESSION_ID}/data/P3_boundary_context.yaml
 .phase_working/{SESSION_ID}/data/P4_security_gaps.yaml
-.phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml
+.phase_working/{SESSION_ID}/data/P5_vulnerability_inventory.yaml
 .phase_working/{SESSION_ID}/data/P6_validated_risks.yaml
 .phase_working/{SESSION_ID}/data/P7_mitigation_plan.yaml
 ```
@@ -325,7 +325,7 @@ ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/kb --asvs-level L2 --asvs-chapter V1
 .phase_working/{SESSION_ID}/data/P2_dfd_elements.yaml
 .phase_working/{SESSION_ID}/data/P3_boundary_context.yaml
 .phase_working/{SESSION_ID}/data/P4_security_gaps.yaml
-.phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml
+.phase_working/{SESSION_ID}/data/P5_vulnerability_inventory.yaml
 .phase_working/{SESSION_ID}/data/P6_validated_risks.yaml
 .phase_working/{SESSION_ID}/data/P7_mitigation_plan.yaml
 ```
@@ -666,7 +666,7 @@ See: {PROJECT}-DFD-DIAGRAM.md
 - P2-DFD-ANALYSIS.md
 - P3-TRUST-BOUNDARY.md
 - P4-SECURITY-DESIGN-REVIEW.md
-- P5-STRIDE-THREATS.md
+- P5-VULNERABILITIES.md
 - P6-RISK-VALIDATION.md
 - P7-MITIGATION-PLAN.md
 
@@ -895,7 +895,7 @@ cp .phase_working/{SESSION_ID}/reports/P1-PROJECT-UNDERSTANDING.md Risk_Assessme
 cp .phase_working/{SESSION_ID}/reports/P2-DFD-ANALYSIS.md Risk_Assessment_Report/
 cp .phase_working/{SESSION_ID}/reports/P3-TRUST-BOUNDARY.md Risk_Assessment_Report/
 cp .phase_working/{SESSION_ID}/reports/P4-SECURITY-REVIEW.md Risk_Assessment_Report/
-cp .phase_working/{SESSION_ID}/reports/P5-STRIDE-THREATS.md Risk_Assessment_Report/
+cp .phase_working/{SESSION_ID}/reports/P5-VULNERABILITIES.md Risk_Assessment_Report/
 cp .phase_working/{SESSION_ID}/reports/P6-RISK-VALIDATION.md Risk_Assessment_Report/
 cp .phase_working/{SESSION_ID}/reports/P7-MITIGATION-PLAN.md Risk_Assessment_Report/
 ```

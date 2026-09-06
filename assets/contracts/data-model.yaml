@@ -20,7 +20,8 @@
 # | Interface        | IF-{Seq:03d}           | P3         | Cross-boundary IFs    |
 # | DataNode         | DN-{Seq:03d}           | P3         | Sensitive data nodes  |
 # | SecurityGap      | GAP-{Seq:03d}          | P4         | Control deficiencies  |
-# | Threat           | T-{STRIDE}-{Elem}-{Seq}| P5         | STRIDE threats        |
+# | Vulnerability    | VULN-{Seq:03d}       | P5         | Confirmed vulns       |
+# | Threat           | T-{STRIDE}-{Elem}-{Seq}| (legacy) | Removed from P5       |
 # | ValidatedRisk    | VR-{Seq:03d}           | P6         | Verified risks        |
 # | POC              | POC-{Seq:03d}          | P6         | Proof of concept      |
 # | AttackPath       | AP-{Seq:03d}           | P6         | Single attack vectors |
@@ -384,7 +385,29 @@ TrustBoundary:
       description: "Data flows crossing this boundary"
 
 # =============================================================================
-# Threat Entity (P5)
+# Vulnerability Entity (P5)
+# =============================================================================
+Vulnerability:
+  description: "Confirmed vulnerability from P5 fact-graph discovery (not a STRIDE threat)"
+  id:
+    format: "VULN-{Seq:03d}"
+    examples:
+      - "VULN-001"
+  fields:
+    id:
+      type: string
+      required: true
+    fact_ids:
+      type: array
+      items: string
+      required: true
+    title:
+      type: string
+    description:
+      type: string
+
+# =============================================================================
+# Threat Entity (legacy; P5 no longer emits this)
 # =============================================================================
 Threat:
   description: "Potential attack vector identified through STRIDE analysis"
@@ -470,7 +493,11 @@ ValidatedRisk:
     threat_refs:
       type: array
       items: string
-      description: "All source threat IDs (T-xxx)"
+      description: "Legacy P5 threat IDs"
+    vuln_refs:
+      type: array
+      items: string
+      description: "P5 vulnerability IDs (VULN-xxx)"
       required: true
       min_items: 1
     finding_refs:
@@ -577,11 +604,24 @@ POC:
       items: string
     poc_code:
       type: string
-      description: "Complete executable POC code"
+      description: "Optional local harness command or script against Origin only (not a packaged exploit)"
+    harness:
+      type: string
+      description: "Reproducible in-tree test name or local command"
+    input_class:
+      type: string
+      description: "Class of input used (e.g. oversized length); not a full malicious blob"
+    sink:
+      type: string
+      description: "file:function:line that Gate B must enter"
+    observation:
+      type: [string, object]
+      description: "Required for verified — ASan frame, response summary, or stack that names the sink"
     expected_result:
       type: string
     actual_result:
       type: string
+      description: "Allowed fallback evidence for verified if observation is empty"
     risk_assessment:
       type: object
       properties:
@@ -2222,8 +2262,8 @@ ConcurrencyRules:
         provides: ["gaps[]", "design_matrix"]
 
       P5_to_P6:
-        required: "P5_threat_inventory.yaml exists and valid"
-        provides: ["threats[]", "summary.by_stride", "summary.by_priority"]
+        required: "P5_vulnerability_inventory.yaml exists and valid"
+        provides: ["vulnerabilities[]", "summary.total"]
 
       P6_to_P7:
         required: "P6_validated_risks.yaml exists and valid"
@@ -2536,14 +2576,14 @@ KBQueryContract:
 # Count Conservation Rule
 # =============================================================================
 CountConservation:
-  description: "Formula ensuring all threats are accounted for in Phase 6"
-  formula: "P5.threat_inventory.total = verified + theoretical + pending + excluded"
+  description: "Formula ensuring all P5 vulnerabilities are accounted for in Phase 6"
+  formula: "P5.vulnerability_inventory.total = verified + theoretical + pending + excluded"
   validation:
     rule: |
-      FOR each threat T in P5.threat_inventory:
-        T MUST appear in exactly one VR.threat_refs[]
-        OR T.status = 'excluded' with documented reason
+      FOR each vulnerability V in P5.vulnerability_inventory:
+        V MUST appear in a VR.vuln_refs[]
+        OR V.status = 'excluded' with documented reason
   checkpoints:
-    cp1: "P6.input_count = P5.threat_inventory.summary.total"
+    cp1: "P6.input_count = P5.vulnerability_inventory.summary.total"
     cp2: "sum(verified, theoretical, pending, excluded) = input_count"
     cp3: "RISK-INVENTORY.count = P6.final_risk_count"

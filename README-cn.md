@@ -1,8 +1,8 @@
-<!-- Threat Modeling Skill | Version 3.2.0 (20260512a) | https://github.com/fr33d3m0n/threat-modeling | License: BSD-3-Clause -->
+<!-- check-mate | Version 4.0.0 -->
 
-# Threat Modeling Skill v3.2.0
+# check-mate v4.0.0
 
-AI原生的自动化软件风险分析 Skill。LLM驱动，Code-First 方法，支持完整的安全风险评估、威胁建模、安全分析、安全审计和渗透测试。
+AI 原生的自动化软件风险分析 Skill。8 阶段评估；P5 用 fact-graph 找漏洞，不再做 STRIDE 威胁枚举。
 
 ## v3.2.0 新特性
 
@@ -126,11 +126,11 @@ Skill 支持 **6 种灵活的应用模式**，不仅限于标准的8阶段工作
 在设计阶段进行前置威胁建模，无需等待代码完成。
 
 ```
-基于这份 API 规范（OpenAPI），进行 STRIDE 威胁分析
+基于这份 API 规范（OpenAPI），做设计阶段安全评审
 [OpenAPI规范]
 ```
 
-**响应包含**：基于API端点的DFD、信任边界、STRIDE枚举、设计建议。
+**响应包含**：基于 API 端点的 DFD、信任边界、攻击面、设计建议。完整 check-mate 仍在源码上用 fact-graph 做 P5，不再做 STRIDE 枚举。
 
 ### 模式 6：后向集成（渗透测试）
 
@@ -162,9 +162,9 @@ Skill 支持 **6 种灵活的应用模式**，不仅限于标准的8阶段工作
 
 **示例**：
 ```bash
-/threat-model @my-project                    # 默认模式
-/threat-model @my-project --debug            # 包含内部数据
-/threat-model @my-project --lang=zh --debug  # 中文输出+调试
+/check-mate @my-project                    # 默认模式
+/check-mate @my-project --debug            # 包含内部数据
+/check-mate @my-project --lang=zh --debug  # 中文输出+调试
 ```
 
 ## 纵深扩展分析（高级场景）
@@ -375,7 +375,7 @@ P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8
 │    │    │    │    │    │    │    └── 报告生成
 │    │    │    │    │    │    └── 缓解规划
 │    │    │    │    │    └── 风险验证（POC、攻击路径）
-│    │    │    │    └── STRIDE威胁分析（威胁矩阵）
+│    │    │    │    └── 漏洞发现（fact-graph；VULN-xxx 清单）
 │    │    │    └── 安全设计审查（16个领域）
 │    │    └── 信任边界评估
 │    └── 调用流与DFD分析（数据流、调用流）

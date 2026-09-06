@@ -1,11 +1,26 @@
-<!-- Threat Modeling Skill | Version 3.2.0 (20260512a) | https://github.com/fr33d3m0n/threat-modeling | License: BSD-3-Clause -->
+<!-- check-mate | Version 4.0.0 -->
 
 # Changelog
 
-All notable changes to the Threat Modeling Skill will be documented in this file.
+All notable changes to check-mate will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [4.0.0] - 2026-09-04
+
+### Changed
+- Skill renamed to **check-mate** (`name: check-mate`, invoke `/check-mate`).
+- **P5 replaced**: STRIDE threat enumeration removed. P5 is fact-graph vulnerability discovery (goal: confirm vulnerabilities that actually exist in Origin and match the user's bar). Output is `P5_vulnerability_inventory.yaml` (`VULN-xxx`) harvested from `board.json` `VULNS:` line. `complete` requires a non-empty `VULNS:` line; empty `VULNS:` / exhaustion arguments do not end the run. CVE/advisory language is not part of Goal, Constraints, or worker prompts.
+- P6/P7/P8 join on `vuln_refs` and vulnerability count conservation. Zero vulnerabilities is a valid P5 result.
+- P5 UI: `p5_run.py` starts `fact-graph/ui/serve.py --host 0.0.0.0` and SIGTERMs it when P5 ends. Default wall-clock 6 hours (`budget_exceeded` still harvests into P6); SIGTERM remains `stopped`. Stop paths (SIGTERM, spawn-fail, wall-clock, `complete` with hits, orchestrator crash) drain in-flight workers instead of SIGKILL. `scripts/p5_run.py` harvests on every terminal and starts P6→P8. Wall-clock elapsed is persisted on the board so resume does not reset the 6h budget. Empty `VULNS:` on `complete` is ignored (bootstrap stores fact only; reason does not end the run). If Goal has an `Exhaustion:` layer, bootstrap `complete` is still ignored. Bootstrap conclude still stores fact only.
+
+### Added
+- Vendored `fact-graph/` orchestrator, `prompts/p5/`, `config.p5.toml`, `scripts/p5_harvest.py`. Reason may emit up to `tasks.reason.max_intents` intents per round (`data.intents`); single `intent` remains valid.
+- Reason/explore graph YAML is written to `run_dir/snapshots/` and the prompt only contains a path (Linux `MAX_ARG_STRLEN`). Oversized full prompts are spilled the same way. Spawn `OSError` is logged with errno/argv size. Bootstrap conclude ignores `complete` and only stores the fact.
+- P5 concurrency: `max_workers = 4`, explorer `max_running = 3`, reasoner stays 1. Reason is not dispatched while unclaimed explore intents remain (in-flight explores do not block). Worker failures use exponential cooldown (15s–5min); eight consecutive spawn/127 failures stop the run. Reason checkpoint is updated only on a valid reason outcome.
+- P6 validation: Gate A (static path on this checkout) then Gate B (dynamic sink on an Origin-built lab that P6 stands up). `pending` is only for hardware/optional-dep/non-Origin blockers after a failed setup attempt. POC may be a harness command. `--phase-end` WARNs on P0/P1 `theoretical` without a blocker, and on `verified` without observation.
+- P5→P6 handoff: `scripts/p5_run.py` wraps the orchestrator. Every terminal (`completed` / `stopped` / budget / crash) harvests `P5_vulnerability_inventory.yaml` and `--phase-end`s P5, then spawns a continuation `agent` for P6→P7→P8. Stopped runs with no `VULNS:` line fall back to claimed intent-layer facts (not tied to a CVSS 8.0 bar). Facts that list `VULN1`/`VULN2`/… become one inventory row per heading.
 
 ## [3.1.0] - 2026-03-13
 

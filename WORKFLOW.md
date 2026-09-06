@@ -17,7 +17,7 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                    STRIDE Threat Modeling FSM                    │
+│                    check-mate 8-Phase FSM                        │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                  │
 │  States: {INIT, P1, P2, P3, P4, P5, P6, P7, P8, P8R, DONE, ERROR}│
@@ -154,7 +154,7 @@ Create 8 items at session start:
   {"content": "Phase 2: Call Flow & DFD Analysis", "status": "pending"},
   {"content": "Phase 3: Trust Boundary Evaluation", "status": "pending"},
   {"content": "Phase 4: Security Design Review", "status": "pending"},
-  {"content": "Phase 5: STRIDE Threat Analysis", "status": "pending"},
+  {"content": "Phase 5: Vulnerability Discovery", "status": "pending"},
   {"content": "Phase 6: Risk Validation", "status": "pending"},
   {"content": "Phase 7: Mitigation Planning", "status": "pending"},
   {"content": "Phase 8: Report Generation", "status": "pending"}
@@ -198,9 +198,9 @@ POST-P8 (Optional P8R):
 
 | Phase | Checkpoint | Purpose |
 |-------|------------|---------|
-| P5 | After threat enumeration | User confirms threat list completeness |
-| P6 | After risk validation | User confirms attack paths before mitigation |
-| P7 | After mitigation planning | User confirms remediation plan before report |
+| P5 | After any P5 terminal | `p5_run.py` harvests and starts P6; no confirmation |
+| P6 | After risk validation | Continue to P7 with no confirmation |
+| P7 | After mitigation planning | Continue to P8 with no confirmation |
 
 ### §2.1 Multi-Perspective Parallel Analysis
 
@@ -215,7 +215,7 @@ Each phase (P2-P8) supports parallel sub-agent delegation via `Task` tool (`suba
 | P2 | 2 | Architect, Security Expert |
 | P3 | 2 | Architect, Security Expert |
 | P4 | 7 | Infrastructure Expert, AppSec Expert, Data Expert, Advanced Threat Expert, Architect, Code Auditor, Penetration Tester |
-| P5 | 4 | Architecture Perspective, Code Implementation Perspective, Security Testing Perspective, Penetration Testing Perspective |
+| P5 | 0 (fact-graph workers) | Orchestrator + explorer/reasoner; no STRIDE sub-agents |
 | P6 | 4 | Architect, Attack Path Analyst, Vulnerability Researcher, Penetration Test Planner |
 | P7 | 5 | Architect, Code Auditor, Security Researcher, Penetration Tester, Tester |
 | P8 | 4 groups | 8 reports → 4 parallel groups × 2 reports each |
@@ -236,7 +236,7 @@ Each phase (P2-P8) supports parallel sub-agent delegation via `Task` tool (`suba
 | P2 | `P2_dfd_elements.yaml` | interface_inventory, data_flow_traces, dfd_elements | l1_coverage == 100% |
 | P3 | `P3_boundary_context.yaml` | boundaries[], interfaces[], cross_boundary_flows[] | boundaries non-empty |
 | P4 | `P4_security_gaps.yaml` | gaps[], design_matrix (16 domains) | 16 domains assessed |
-| P5 | `P5_threat_inventory.yaml` | threats[], summary (by_stride, by_element, by_risk) | total > 0 |
+| P5 | `P5_vulnerability_inventory.yaml` | vulnerabilities[], summary.total | total >= 0 |
 | P6 | `P6_validated_risks.yaml` | risk_details[], poc_details[], attack_paths[] | count conservation |
 | P7 | `P7_mitigation_plan.yaml` | mitigations[], roadmap (P0-P3) | every VR has MIT |
 | P8 | `P8_report_manifest.yaml` | generated_reports[], statistics | all reports generated |
@@ -251,17 +251,15 @@ generated_at: "ISO8601"
 input_ref: "P{N-1}_*.yaml"  # Traceability (except P1)
 ```
 
-### P5 Threat ID Format
+### P5 Vulnerability ID Format
 
 ```yaml
-# Threat ID: T-{STRIDE}-{ElementID}-{Seq}
-# Example: T-S-P001-001 (Spoofing threat for Process P-001)
-threats:
-  - id: T-S-P001-001
-    stride_category: "S"
-    element_id: "P-001"
-    cwe_refs: ["CWE-287"]
-    capec_refs: ["CAPEC-151"]
+# Vulnerability ID: VULN-{Seq:03d}
+vulnerabilities:
+  - id: VULN-001
+    fact_ids: ["f003"]
+    title: "..."
+    description: "..."
 ```
 
 ### P6 Count Conservation (CRITICAL)
@@ -277,7 +275,7 @@ risk_summary:
 
 risk_details:
   - id: VR-001
-    threat_refs: ["T-S-P001-001"]  # Links back to P5
+    vuln_refs: ["VULN-001"]  # Links back to P5
     validation_status: "verified|theoretical|pending|excluded"
 ```
 
@@ -316,7 +314,7 @@ mitigation_plan:
 | 2 | P2_dfd_elements.yaml | l1_coverage.coverage_percentage == 100 |
 | 3 | P3_boundary_context.yaml | boundaries[] non-empty |
 | 4 | P4_security_gaps.yaml | design_matrix with 16 domains |
-| 5 | P5_threat_inventory.yaml | threat_inventory.summary.total > 0 |
+| 5 | P5_vulnerability_inventory.yaml | vulnerability_inventory.summary.total >= 0 |
 | 6 | P6_validated_risks.yaml | Count conservation balanced |
 | 7 | P7_mitigation_plan.yaml | Every VR-xxx has MIT-xxx |
 | 8 | P8_report_manifest.yaml | All 8 reports generated |
@@ -324,7 +322,7 @@ mitigation_plan:
 ### Count Conservation
 
 ```
-P5.threat_inventory.summary.total ==
+P5.vulnerability_inventory.summary.total ==
   P6.risk_summary.total_verified +
   P6.risk_summary.total_theoretical +
   P6.risk_summary.total_pending +
@@ -334,6 +332,8 @@ P5.threat_inventory.summary.total ==
 ---
 
 ## §5 STRIDE per Element Matrix
+
+P5 no longer enumerates STRIDE threats. This matrix is only a reference for P4 control language and P8 reporting, not a P5 completion rule.
 
 | Element Type | S | T | R | I | D | E |
 |--------------|---|---|---|---|---|---|

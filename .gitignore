@@ -1,0 +1,7 @@
+.fact-graph/
+fact-graph-main.zip
+*.pyc
+__pycache__/
+.venv/
+venv/
+.DS_Store

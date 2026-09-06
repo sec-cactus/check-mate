@@ -1,13 +1,11 @@
 #!/bin/bash
-# Threat Modeling Skill | Version 3.2.0 (20260512a) | https://github.com/fr33d3m0n/threat-modeling | License: BSD-3-Clause
-
-# Skill Path Detection Helper for threat-modeling skill
+# check-mate | skill path helper
 # Usage: SKILL_PATH=$(bash skill_path.sh)
 #        python "$SKILL_PATH/scripts/unified_kb_query.py" --stride spoofing
 
 set -euo pipefail
 
-SKILL_NAME="threat-modeling"
+SKILL_NAME="check-mate"
 
 # 1. Check $SKILL_PATH (Codex sets this)
 if [ -n "${SKILL_PATH:-}" ] && [ -d "${SKILL_PATH}" ]; then

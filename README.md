@@ -1,8 +1,8 @@
-<!-- Threat Modeling Skill | Version 3.2.0 (20260512a) | https://github.com/fr33d3m0n/threat-modeling | License: BSD-3-Clause -->
+<!-- check-mate | Version 4.0.0 -->
 
-# Threat Modeling Skill v3.2.0
+# check-mate v4.0.0
 
-AI-native automated software risk analysis skill. LLM-driven, Code-First approach for comprehensive security risk assessment, threat modeling, security analysis, security audit, and penetration testing.
+AI-native automated software risk analysis skill. LLM-driven, code-first 8-phase assessment. Phase 5 finds vulnerabilities via a fact-graph (check-mate), not STRIDE threat enumeration.
 
 ## What's New in v3.2.0
 
@@ -34,7 +34,7 @@ See [CHANGELOG.md](CHANGELOG.md) for full version history.
 ```bash
 # Clone to global skills directory
 git clone https://github.com/fr33d3m0n/threat-modeling.git \
-    ~/.claude/skills/threat-modeling
+    ~/.claude/skills/check-mate
 ```
 
 ### Option 2: Project-Local Installation
@@ -43,7 +43,7 @@ git clone https://github.com/fr33d3m0n/threat-modeling.git \
 # Clone to project's .claude/skills directory
 mkdir -p .claude/skills
 git clone https://github.com/fr33d3m0n/threat-modeling.git \
-    .claude/skills/threat-modeling
+    .claude/skills/check-mate
 ```
 
 ### Requirements
@@ -62,7 +62,7 @@ git clone https://github.com/fr33d3m0n/threat-modeling.git \
 
 2. **Invoke the skill** with a simple prompt:
    ```
-   /threat-modeling Perform a complete threat model analysis on @.
+   /check-mate Perform a complete threat model analysis on @.
    ```
 
 3. **Follow the 8-phase workflow** - Claude will guide you through each phase.
@@ -123,11 +123,11 @@ Generate WSTG-based security test cases for this API endpoint
 Pre-emptive threat modeling during design without waiting for code.
 
 ```
-Conduct STRIDE threat analysis based on this API specification
+Conduct a design-phase security review of this API specification
 [OpenAPI specification]
 ```
 
-**Response includes**: DFD from API endpoints, trust boundaries, STRIDE enumeration, design recommendations.
+**Response includes**: DFD from API endpoints, trust boundaries, likely attack surface, design recommendations. Full check-mate still uses fact-graph P5 on a checkout, not STRIDE enumeration.
 
 ### Mode 6: Backward Integration (Penetration Testing)
 
@@ -160,9 +160,9 @@ help construct complete attack chain
 
 **Examples**:
 ```bash
-/threat-model @my-project                    # Default mode
-/threat-model @my-project --debug            # With internal data
-/threat-model @my-project --lang=zh --debug  # Chinese output with debug
+/check-mate @my-project                    # Default mode
+/check-mate @my-project --debug            # With internal data
+/check-mate @my-project --lang=zh --debug  # Chinese output with debug
 ```
 
 ## Advanced Scenarios (Extended Prompts)
@@ -373,7 +373,7 @@ P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8
 │    │    │    │    │    │    │    └── Report Generation
 │    │    │    │    │    │    └── Mitigation Planning
 │    │    │    │    │    └── Risk Validation (POC, attack paths)
-│    │    │    │    └── STRIDE Threat Analysis (threat matrix)
+│    │    │    │    └── Vulnerability discovery (fact-graph; VULN-xxx inventory)
 │    │    │    └── Security Design Review (16 domains)
 │    │    └── Trust Boundary Evaluation
 │    └── Call Flow & DFD Analysis (data flows, call flows)

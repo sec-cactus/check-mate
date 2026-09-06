@@ -1,32 +1,34 @@
 ---
-name: threat-modeling
+name: check-mate
 description: |
   Threat model, security audit, find vulnerabilities, check security of my app, risk
   assessment, penetration test prep, analyze attack surface, what could an attacker exploit.
 
   Use this skill whenever a user wants holistic security analysis of a codebase, application,
   or project. MUST be invoked instead of analyzing security yourself — it runs a specialized
-  8-phase STRIDE workflow producing professional deliverables you cannot generate alone: risk
-  assessment reports, DFD diagrams, threat inventories, attack path validation, mitigation
+  8-phase check-mate workflow producing professional deliverables you cannot generate alone: risk
+  assessment reports, DFD diagrams, vulnerability inventories, attack path validation, mitigation
   plans, and pentest plans.
 
-  Trigger on: 威胁建模, 安全评估, 渗透测试, 安全分析, 安全审计, 安全检查, 风险评估.
+  Trigger on: check-mate, 威胁建模, 安全评估, 渗透测试, 安全分析, 安全审计, 安全检查, 风险评估.
   NOT for: fixing one specific bug, adding one security feature (rate limiting, CORS),
   writing tests, CI/CD setup, or debugging errors.
 ---
 
-<!-- Threat Modeling Skill | Version 3.2.0 (20260512a) | https://github.com/fr33d3m0n/threat-modeling | License: BSD-3-Clause -->
+<!-- check-mate | Version 4.0.0 -->
 
 > **Note**: All relative paths in this skill are relative to `SKILL_PATH` / `CLAUDE_SKILL_DIR` (the directory containing this SKILL.md file). Use `${SKILL_PATH:-$CLAUDE_SKILL_DIR}` in Bash commands for cross-runtime compatibility.
 
-# Threat Modeling Skill v3.2.0 (20260512a)
+# check-mate v4.0.0
 
-AI-native automated software risk analysis skill. LLM-driven, Code-First approach for comprehensive security risk assessment, threat modeling, security testing, penetration testing, and compliance checking.
+AI-native automated software risk analysis skill (check-mate). LLM-driven, code-first 8-phase assessment. Phase 5 discovers vulnerabilities with a fact-graph; it does not enumerate STRIDE threats.
+
+**P5 runtime**: Python ≥ 3.11, Cursor CLI `agent` on PATH (workers inherit host login).
 
 ## Version Banner
 
 ```
-━━━ 🛡️ Threat Modeling Skill v3.2.0 (20260512a) ━━━
+━━━ ♟️ check-mate v4.0.0 ━━━
 ```
 
 ## Command Line Flags
@@ -40,19 +42,19 @@ AI-native automated software risk analysis skill. LLM-driven, Code-First approac
 **Usage Examples**:
 ```bash
 # Default mode - 11 deliverable files only
-/threat-model @my-project
+/check-mate @my-project
 
 # Debug mode - all internal files published
-/threat-model @my-project --debug
+/check-mate @my-project --debug
 
 # Chinese output with debug
-/threat-model @my-project --lang=zh --debug
+/check-mate @my-project --lang=zh --debug
 
 # Generate detailed per-VR analysis reports after P8
-/threat-model @my-project --detailed
+/check-mate @my-project --detailed
 
 # Full options
-/threat-model @my-project --detailed --debug --lang=zh
+/check-mate @my-project --detailed --debug --lang=zh
 ```
 
 ---
@@ -120,6 +122,8 @@ FOR each phase N in [1..8]:
     8. IF exit == 0: Update session meta, continue to N+1
 ```
 
+P5 exception: run `scripts/p5_run.py --run-dir …` (you may background it). It starts the fact-graph UI, runs the orchestrator, SIGTERMs the UI when P5 ends, harvests on every terminal (`completed` / `stopped` / `budget_exceeded` / crash), and starts P6→P7→P8. Do not start a second UI or a second P6 unless `p6_continue.json` is `failed`. P6 and P7 have no user confirmation gate.
+
 ---
 
 ## §2 Output Convention
@@ -150,7 +154,7 @@ FOR each phase N in [1..8]:
 │  ✅ P8_coverage_validation.yaml - Published                         │
 │  ✅ EVALUATION-REPORT.md - Published                                │
 │                                                                      │
-│  Usage: /threat-model @project --debug                              │
+│  Usage: /check-mate @project --debug                              │
 │                                                                      │
 └─────────────────────────────────────────────────────────────────────┘
 ```
@@ -169,7 +173,7 @@ FOR each phase N in [1..8]:
     ├── P2-DFD-ANALYSIS.md
     ├── P3-TRUST-BOUNDARY.md
     ├── P4-SECURITY-DESIGN-REVIEW.md
-    ├── P5-STRIDE-THREATS.md
+    ├── P5-VULNERABILITIES.md
     ├── P6-RISK-VALIDATION.md
     ├── P7-MITIGATION-PLAN.md
     ├── detailed/                              ← P8R only (--detailed flag)
@@ -199,7 +203,7 @@ FOR each phase N in [1..8]:
     ├── P2-DFD-ANALYSIS.md
     ├── P3-TRUST-BOUNDARY.md
     ├── P4-SECURITY-DESIGN-REVIEW.md
-    ├── P5-STRIDE-THREATS.md
+    ├── P5-VULNERABILITIES.md
     ├── P6-RISK-VALIDATION.md
     ├── EVALUATION-REPORT.md                   ← DEBUG ONLY
     └── .phase_working/                        ← DEBUG ONLY
@@ -211,7 +215,7 @@ FOR each phase N in [1..8]:
             │   ├── P2_dfd_elements.yaml
             │   ├── P3_boundary_context.yaml
             │   ├── P4_security_gaps.yaml
-            │   ├── P5_threat_inventory.yaml
+            │   ├── P5_vulnerability_inventory.yaml
             │   ├── P5_knowledge_base_queries.yaml  ← KB transparency
             │   ├── P6_validated_risks.yaml
             │   ├── P7_mitigation_plan.yaml
@@ -269,7 +273,7 @@ phases:
 | Module | M-{Seq:03d} | P1 | Code modules/components |
 | Finding | F-P{N}-{Seq:03d} | P1-P3 | Security observations (factual) |
 | Gap | GAP-{Seq:03d} | P4 | Security control deficiencies |
-| Threat | T-{STRIDE}-{Element}-{Seq} | P5 | STRIDE threats |
+| Vulnerability | VULN-{Seq:03d} | P5 | Confirmed vulnerabilities |
 | ValidatedRisk | VR-{Seq:03d} | P6 | Verified risks |
 | Mitigation | MIT-{Seq:03d} | P7 | Remediation measures |
 | POC | POC-{Seq:03d} | P6 | Proof of concept |
@@ -296,17 +300,17 @@ phases:
 | Data Flow | DF | DF-{NNN} | DF-001 |
 | Trust Boundary | TB | TB-{NNN} | TB-001 |
 
-### Count Conservation (P5→P6 Threat Accounting)
+### Count Conservation (P5→P6 Vulnerability Accounting)
 
 ```
-P5.threat_count = P6.verified + P6.theoretical + P6.pending + P6.excluded
+P5.vulnerability_count = P6.verified + P6.theoretical + P6.pending + P6.excluded
 ```
 
-All threats from P5 must be accounted for in P6 (no threat loss).
+All vulnerabilities from P5 must be accounted for in P6 (no item loss).
 
 **Semantic Distinction**:
-- **Count Conservation**: P5→P6 threat accounting (threats flow from P5 to P6 dispositions)
-- **Element Coverage Verification**: P2→P5 element coverage (every DFD element has STRIDE analysis)
+- **Count Conservation**: P5→P6 accounting (vulnerabilities flow from P5 to P6 dispositions)
+- P5 does not require STRIDE-per-element coverage
 
 ---
 
@@ -428,6 +432,7 @@ Per Phase:
   2. Execute phase instructions
   3. Write to .phase_working/{SESSION_ID}/reports/P{N}-*.md
   4. Run: python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --phase-end --phase N --root .
+     P5: run scripts/p5_run.py (harvest on any terminal, then it starts P6).
 
 Post-P8 (Optional):
   1. If --detailed flag OR user confirms: Load @phases/P8R-DETAILED-REPORT.md
@@ -453,7 +458,9 @@ Post-P8 (Optional):
 | @scripts/report_generator.py | MD→HTML batch converter |
 | @phases/P8R-DETAILED-REPORT.md | Optional per-VR detailed reports |
 | @docs/REPORT-DESIGN.md | v3.0.3+ report enhancement design |
-| @skill_path.sh | SKILL_PATH resolution helper |
+| @fact-graph/ | P5 fact-graph orchestrator, prompts/p5, UI |
+| @scripts/p5_run.py | P5 wrapper: orchestrator + harvest + auto P6 |
+| @scripts/p5_harvest.py | P5 board.json → vulnerability YAML |
 
 ---
 
@@ -461,14 +468,15 @@ Post-P8 (Optional):
 
 ```bash
 # 1. Start new session (default mode - 11 deliverable files)
-/threat-model @my-project
+/check-mate @my-project
 
 # 2. With debug mode (all internal files published)
-/threat-model @my-project --debug
+/check-mate @my-project --debug
 
 # 3. Session execution:
 #    - Claude loads SKILL.md + WORKFLOW.md automatically
 #    - For each phase N (1-8): Read → Execute → Write → Validate
+#    - P5: run scripts/p5_run.py; it harvests on any stop and starts P6→P8
 #    - Generate final reports in Risk_Assessment_Report/
 ```
 

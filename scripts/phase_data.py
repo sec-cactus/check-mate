@@ -75,7 +75,7 @@ PHASE_BLOCKS = {
     2: ["dfd_elements", "data_flows", "interface_inventory", "data_flow_traces"],  # l1_coverage is embedded in data_flows
     3: ["trust_boundaries", "interfaces", "data_nodes", "cross_boundary_flows"],
     4: ["security_gaps", "design_matrix"],
-    5: ["threat_inventory"],
+    5: ["vulnerability_inventory"],
     6: ["validated_risks", "attack_paths", "attack_chains", "poc_details"],
     7: ["mitigation_plan", "roadmap"],
 }
@@ -87,7 +87,7 @@ REQUIRED_BLOCKS = {
     2: ["dfd_elements", "data_flows"],  # l1_coverage validated separately from data_flows content
     3: ["trust_boundaries"],  # interfaces, data_nodes, cross_boundary_flows are optional
     4: ["security_gaps"],     # design_matrix validated separately
-    5: ["threat_inventory"],
+    5: ["vulnerability_inventory"],
     6: ["validated_risks"],   # attack_paths, poc_details validated separately
     7: ["mitigation_plan"],   # roadmap validated separately
 }
@@ -99,8 +99,8 @@ PHASE_DEPENDENCIES = {
     2: {"requires": [1], "query": "--query --phase 1 --summary", "description": "Requires entry points from P1"},
     3: {"requires": [2], "query": "--query --phase 2 --summary", "description": "Requires DFD elements from P2"},
     4: {"requires": [1, 2, 3], "query": "--aggregate --phases 1,2,3 --format summary", "description": "Requires discovery, DFD, and trust boundaries"},
-    5: {"requires": [2], "query": "--query --phase 2 --type dfd", "description": "Requires DFD for STRIDE analysis"},
-    6: {"requires": [5], "query": "--query --phase 5 --summary", "description": "Requires threat inventory from P5"},
+    5: {"requires": [2, 4], "query": "--query --phase 4 --type gaps", "description": "Requires P1–P4 system map for vulnerability discovery"},
+    6: {"requires": [5], "query": "--query --phase 5 --summary", "description": "Requires vulnerability inventory from P5"},
     7: {"requires": [6], "query": "--query --phase 6 --summary", "description": "Requires validated risks from P6"},
     8: {"requires": [1, 2, 3, 4, 5, 6, 7], "query": "--aggregate --phases 1,2,3,4,5,6,7 --format summary", "description": "Requires all phases for final report"},
 }
@@ -150,9 +150,10 @@ ID_PATTERNS = {
     # P4 Security Gap Patterns
     'security_gap': re.compile(r'^GAP-\d{3}$'),              # GAP-001
 
-    # P5 Threat Patterns
-    'threat': re.compile(r'^T-[STRIDE]-[A-Z]+-\d{3}-\d{3}$'),  # T-S-P-001-001
-    'threat_alt': re.compile(r'^T-[STRIDE]-[A-Z]+\d+-\d{3}$'), # T-S-P1-001 (legacy format)
+    # P5 Vulnerability Patterns
+    'vulnerability': re.compile(r'^VULN-\d{3,}$'),            # VULN-001
+    'threat': re.compile(r'^T-[STRIDE]-[A-Z]+-\d{3}-\d{3}$'),  # legacy STRIDE ids
+    'threat_alt': re.compile(r'^T-[STRIDE]-[A-Z]+\d+-\d{3}$'),
 
     # P6 Risk Patterns
     'validated_risk': re.compile(r'^VR-\d{3,}$'),            # VR-001 (L2: 3+ digits)
@@ -262,7 +263,7 @@ PHASE_YAML_FILES = {
     2: ["P2_dfd_elements.yaml"],
     3: ["P3_boundary_context.yaml"],
     4: ["P4_security_gaps.yaml"],
-    5: ["P5_threat_inventory.yaml"],
+    5: ["P5_vulnerability_inventory.yaml"],
     6: ["P6_validated_risks.yaml"],
     7: ["P7_mitigation_plan.yaml"],
     # P8 aggregates from P1-P7, no primary YAML
@@ -274,7 +275,7 @@ PHASE_REPORT_FILES = {
     2: ["P2-DFD-ANALYSIS.md"],
     3: ["P3-TRUST-BOUNDARY.md"],
     4: ["P4-SECURITY-REVIEW.md"],
-    5: ["P5-STRIDE-THREATS.md"],
+    5: ["P5-VULNERABILITIES.md"],
     6: ["P6-RISK-VALIDATION.md"],
     7: ["P7-MITIGATION-PLAN.md"],
     # P8 generates final reports
@@ -297,7 +298,7 @@ YAML_REQUIRED_FIELDS = {
         "P4_security_gaps.yaml": ["security_gaps"],
     },
     5: {
-        "P5_threat_inventory.yaml": ["threat_inventory"],
+        "P5_vulnerability_inventory.yaml": ["vulnerability_inventory"],
     },
     6: {
         "P6_validated_risks.yaml": ["validated_risks"],
@@ -1490,7 +1491,7 @@ def _count_items(data: Any) -> int:
         return len(data)
     elif isinstance(data, dict):
         # Count items in common list-like keys
-        for key in ["modules", "entries", "flows", "threats", "risks", "items"]:
+        for key in ["modules", "entries", "flows", "threats", "vulnerabilities", "risks", "items"]:
             if key in data and isinstance(data[key], list):
                 return len(data[key])
         # Default: count top-level keys
@@ -1607,7 +1608,7 @@ def load_phase_data(
         2: "P2_dfd_elements.yaml",  # Or P2_final_aggregated.yaml
         3: "P3_boundary_context.yaml",
         4: "P4_security_gaps.yaml",
-        5: "P5_threat_inventory.yaml",
+        5: "P5_vulnerability_inventory.yaml",
         6: "P6_validated_risks.yaml",
         7: "P7_mitigation_plan.yaml",
         8: "P8_report_manifest.yaml",
@@ -1720,7 +1721,8 @@ def query_phase(
         "dfd": "dfd_elements",
         "flows": "data_flows",
         "gaps": "security_gaps",
-        "threats": "threat_inventory",
+        "threats": "vulnerability_inventory",
+        "vulnerabilities": "vulnerability_inventory",
         "risks": "validated_risks",
         "attacks": "attack_paths",
         "mitigations": "mitigation_plan",
@@ -1810,13 +1812,8 @@ def query_threats_for_element(
     }
 
     if p5_data:
-        threats = p5_data.get("blocks", {}).get("threat_inventory", {})
-        if isinstance(threats, dict) and "threats" in threats:
-            threat_list = threats["threats"]
-        elif isinstance(threats, list):
-            threat_list = threats
-        else:
-            threat_list = []
+        inventory = _p5_inventory(p5_data)
+        threat_list = _p5_vuln_list(inventory)
 
         for threat in threat_list:
             if isinstance(threat, dict):
@@ -2527,16 +2524,110 @@ def validate_p4_security_design(project_root: str) -> Dict:
     }
 
 
-def validate_p5_threat_inventory(project_root: str) -> Dict:
-    """
-    Validate Phase 5 threat inventory completeness.
+def _p5_inventory(phase_data: Optional[Dict]) -> Dict:
+    """Return the P5 vulnerability_inventory mapping from loaded phase data."""
+    if not phase_data:
+        return {}
+    blocks = phase_data.get("blocks", phase_data)
+    if not isinstance(blocks, dict):
+        blocks = {}
+    inventory = blocks.get("vulnerability_inventory") or blocks.get("threat_inventory")
+    if not inventory:
+        inventory = phase_data.get("vulnerability_inventory") or {}
+    if isinstance(inventory, list):
+        return {"vulnerabilities": inventory, "summary": {"total": len(inventory)}}
+    return inventory if isinstance(inventory, dict) else {}
 
-    Validation Gates (from P5-STRIDE-ANALYSIS.md):
-    - BLOCKING: threat_inventory block present
-    - BLOCKING: All threats have valid T-{STRIDE}-{Element}-{Seq} IDs
-    - BLOCKING: summary.total matches actual threat count
-    - BLOCKING: by_stride totals sum to total
-    - WARNING: All STRIDE categories should be represented
+
+def _p5_vuln_list(inventory: Dict) -> List:
+    items = inventory.get("vulnerabilities") or inventory.get("threats") or []
+    return items if isinstance(items, list) else []
+
+
+def _vr_source_refs(risk: Dict) -> List[str]:
+    """P6 VR references to P5 items (vuln_refs preferred, threat_refs legacy)."""
+    refs = risk.get("vuln_refs") or risk.get("threat_refs") or risk.get("threat_ref") or risk.get("source_threats") or []
+    if isinstance(refs, str):
+        return [refs] if refs else []
+    if isinstance(refs, list):
+        return [r for r in refs if r]
+    return []
+
+
+def _vr_validation_status(risk: Dict) -> str:
+    status = risk.get("validation_status") or ""
+    if not status:
+        validation = risk.get("validation")
+        if isinstance(validation, dict):
+            status = validation.get("status") or ""
+    return str(status).lower()
+
+
+def _is_high_priority_risk(risk: Dict) -> bool:
+    priority = str(risk.get("priority") or "").upper()
+    severity = str(risk.get("severity") or "").upper()
+    return priority in ("P0", "P1", "CRITICAL", "HIGH") or severity in ("CRITICAL", "HIGH")
+
+
+def _gate_b_blocker_documented(risk: Dict, validated_risks: Dict) -> bool:
+    """True if High theoretical is explained (pending prereqs or discrepancy_notes)."""
+    chunks = [
+        str(risk.get("discrepancy_notes") or ""),
+        str((risk.get("validation") or {}).get("blocker") or "") if isinstance(risk.get("validation"), dict) else "",
+    ]
+    aggregation = validated_risks.get("input_aggregation") if isinstance(validated_risks, dict) else None
+    if isinstance(aggregation, dict):
+        conservation = aggregation.get("count_conservation") or {}
+        if isinstance(conservation, dict):
+            chunks.append(str(conservation.get("discrepancy_notes") or ""))
+    prereq = risk.get("prerequisites")
+    if not prereq and isinstance(risk.get("validation"), dict):
+        prereq = risk["validation"].get("prerequisites")
+    if isinstance(prereq, list) and any(str(p).strip() for p in prereq):
+        return True
+    if isinstance(prereq, str) and prereq.strip():
+        return True
+    return any(c.strip() for c in chunks)
+
+
+def _iter_poc_entries(poc_details) -> List[Dict]:
+    entries: List[Dict] = []
+    if isinstance(poc_details, list):
+        raw = poc_details
+    elif isinstance(poc_details, dict):
+        inner = poc_details.get("pocs") or poc_details.get("items")
+        raw = inner if isinstance(inner, list) else [
+            v for v in poc_details.values() if isinstance(v, dict)
+        ]
+    else:
+        raw = []
+    for item in raw:
+        if isinstance(item, dict) and (
+            item.get("id") or item.get("poc_id") or item.get("threat_ref")
+            or item.get("verification_status") or item.get("harness")
+        ):
+            entries.append(item)
+    return entries
+
+
+def _poc_has_observation(poc: Dict) -> bool:
+    observation = poc.get("observation")
+    if isinstance(observation, dict):
+        if any(str(observation.get(k) or "").strip() for k in ("sink", "summary", "log", "stack")):
+            return True
+    if isinstance(observation, str) and observation.strip():
+        return True
+    actual = poc.get("actual_result")
+    return bool(str(actual).strip()) if actual else False
+
+
+def validate_p5_vulnerability_inventory(project_root: str) -> Dict:
+    """
+    Validate Phase 5 vulnerability inventory.
+
+    BLOCKING: vulnerability_inventory present
+    BLOCKING: summary.total matches vulnerabilities length (0 is allowed)
+    BLOCKING: each item has VULN-xxx id and at least one fact_ids entry
     """
     phase_data = load_phase_data(5, project_root)
 
@@ -2544,188 +2635,94 @@ def validate_p5_threat_inventory(project_root: str) -> Dict:
         return {
             "status": "error",
             "phase": 5,
-            "message": "Phase 5 data not found. Run --extract first.",
+            "message": "Phase 5 data not found. Run p5_harvest.py first.",
         }
 
-    blocks = phase_data.get("blocks", phase_data)
-    threat_inventory = blocks.get("threat_inventory", {})
-
-    if not threat_inventory:
+    inventory = _p5_inventory(phase_data)
+    if not inventory:
         return {
             "status": "blocking",
             "phase": 5,
-            "gate": "threat_inventory",
-            "message": "Missing threat_inventory block",
+            "gate": "vulnerability_inventory",
+            "message": "Missing vulnerability_inventory block",
             "action_required": "FIX",
         }
 
+    vulns = _p5_vuln_list(inventory)
+    summary = inventory.get("summary", {}) if isinstance(inventory.get("summary"), dict) else {}
     blocking_issues = []
     warnings = []
 
-    # Extract threats list
-    threats_list = threat_inventory.get("threats", [])
-    summary = threat_inventory.get("summary", {})
+    for vuln in vulns:
+        if not isinstance(vuln, dict):
+            blocking_issues.append({
+                "type": "invalid_vulnerability",
+                "issue": "Vulnerability entry is not a mapping",
+                "severity": "BLOCKING",
+            })
+            continue
+        vid = vuln.get("id", "")
+        if vid and not ID_PATTERNS["vulnerability"].match(str(vid)):
+            blocking_issues.append({
+                "type": "invalid_vulnerability_id",
+                "id": vid,
+                "issue": "Invalid vulnerability ID format",
+                "expected": "VULN-xxx (e.g., VULN-001)",
+                "severity": "BLOCKING",
+            })
+        fact_ids = vuln.get("fact_ids") or []
+        if not isinstance(fact_ids, list) or not fact_ids:
+            blocking_issues.append({
+                "type": "missing_fact_ids",
+                "id": vid,
+                "issue": "Vulnerability missing fact_ids[]",
+                "severity": "BLOCKING",
+            })
+        if not vuln.get("title") and not vuln.get("description"):
+            warnings.append({
+                "type": "missing_description",
+                "id": vid,
+                "issue": "Vulnerability missing title and description",
+                "severity": "WARNING",
+            })
 
-    if not threats_list:
-        return {
-            "status": "blocking",
-            "phase": 5,
-            "gate": "threat_count",
-            "message": "No threats defined in threat_inventory",
-            "action_required": "FIX",
-        }
-
-    # Validate threat IDs
-    threat_ids = []
-    stride_counts = {'S': 0, 'T': 0, 'R': 0, 'I': 0, 'D': 0, 'E': 0}
-
-    for threat in threats_list:
-        if isinstance(threat, dict):
-            tid = threat.get("id", "")
-            threat_ids.append(tid)
-
-            # Check ID format (support both formats)
-            valid_format = (
-                ID_PATTERNS['threat'].match(tid) or
-                ID_PATTERNS['threat_alt'].match(tid)
-            )
-            if tid and not valid_format:
-                blocking_issues.append({
-                    "type": "invalid_threat_id",
-                    "id": tid,
-                    "issue": "Invalid threat ID format",
-                    "expected": "T-{S|T|R|I|D|E}-{ElementID}-{Seq} (e.g., T-S-P-001-001)",
-                    "severity": "BLOCKING",
-                })
-
-            # Count STRIDE category
-            stride_type = threat.get("stride_type", "")
-            if not stride_type and tid:
-                # Extract from ID
-                parts = tid.split('-')
-                if len(parts) >= 2:
-                    stride_type = parts[1]
-
-            if stride_type in stride_counts:
-                stride_counts[stride_type] += 1
-            elif stride_type:
-                warnings.append({
-                    "type": "invalid_stride_type",
-                    "id": tid,
-                    "stride_type": stride_type,
-                    "issue": f"Invalid STRIDE type: {stride_type}",
-                    "expected": STRIDE_CATEGORIES,
-                    "severity": "WARNING",
-                })
-
-            # Required field presence check (M6)
-            THREAT_REQUIRED_FIELDS = ["element_id", "title", "description"]
-            missing_fields = [f for f in THREAT_REQUIRED_FIELDS if not threat.get(f)]
-            if missing_fields:
-                warnings.append({
-                    "type": "missing_required_fields",
-                    "id": tid,
-                    "missing": missing_fields,
-                    "issue": f"Threat {tid} missing fields: {missing_fields}",
-                    "severity": "WARNING",
-                })
-
-    # Validate summary counts
-    actual_count = len(threats_list)
-    declared_total = summary.get("total", 0)
-
+    actual_count = len(vulns)
+    declared_total = summary.get("total", actual_count)
     if declared_total != actual_count:
         blocking_issues.append({
             "type": "count_mismatch",
-            "issue": "Threat count mismatch",
+            "issue": "Vulnerability count mismatch",
             "declared": declared_total,
             "actual": actual_count,
             "severity": "BLOCKING",
         })
 
-    # Validate by_stride totals
-    by_stride = summary.get("by_stride", {})
-    stride_total = sum(by_stride.get(s, 0) for s in STRIDE_CATEGORIES)
-
-    if by_stride and stride_total != actual_count:
-        blocking_issues.append({
-            "type": "stride_sum_mismatch",
-            "issue": "by_stride sum doesn't match total",
-            "stride_sum": stride_total,
-            "actual": actual_count,
-            "severity": "BLOCKING",
-        })
-
-    # Check STRIDE coverage (WARNING)
-    missing_stride = [s for s in STRIDE_CATEGORIES if stride_counts[s] == 0]
-    if missing_stride:
-        warnings.append({
-            "type": "incomplete_stride_coverage",
-            "issue": f"Missing STRIDE categories: {missing_stride}",
-            "stride_counts": stride_counts,
-            "severity": "WARNING",
-        })
-
-    # Determine overall status
     if blocking_issues:
         return {
             "status": "blocking",
             "phase": 5,
-            "validation": "threat_inventory",
+            "validation": "vulnerability_inventory",
             "passed": False,
-            "threat_count": actual_count,
+            "vulnerability_count": actual_count,
             "blocking_issues": blocking_issues,
             "warnings": warnings,
-            "message": "Phase 5 validation FAILED - threat inventory issues found",
-            "options": [
-                "[1] FIX - Correct threat definitions",
-                "[2] ACCEPT - Acknowledge limitations and continue",
-                "[3] ABORT - Terminate session",
-            ],
+            "message": "Phase 5 validation FAILED - vulnerability inventory issues found",
         }
-
-    # P5 Element Coverage Verification: Check P2 DFD element coverage
-    # This is called at P5 phase boundary to ensure all elements have STRIDE analysis
-    element_coverage = verify_p5_element_coverage(project_root)
-    coverage_warnings = []
-
-    if element_coverage.get("status") in ["FAIL", "WARN"]:
-        uncovered = element_coverage.get("uncovered_elements", [])
-        partial = element_coverage.get("partial_stride_elements", [])
-
-        if uncovered:
-            coverage_warnings.append({
-                "type": "element_coverage_gap",
-                "issue": f"{len(uncovered)} P2 DFD elements have no STRIDE threats",
-                "uncovered_elements": [e.get("element_id") for e in uncovered[:5]],
-                "severity": "WARNING",
-            })
-
-        if partial:
-            coverage_warnings.append({
-                "type": "partial_stride_coverage",
-                "issue": f"{len(partial)} elements have incomplete STRIDE coverage",
-                "partial_elements": [e.get("element_id") for e in partial[:5]],
-                "severity": "WARNING",
-            })
-
-    warnings.extend(coverage_warnings)
 
     return {
         "status": "passed",
         "phase": 5,
-        "validation": "threat_inventory",
+        "validation": "vulnerability_inventory",
         "passed": True,
-        "threat_count": actual_count,
-        "stride_distribution": stride_counts,
+        "vulnerability_count": actual_count,
+        "complete": summary.get("complete"),
+        "run_status": summary.get("run_status"),
         "warnings": warnings,
-        "element_coverage_verification": {
-            "overall_coverage_percentage": element_coverage.get("overall_coverage_percentage", 0),
-            "stride_completeness": element_coverage.get("stride_completeness", 0),
-            "element_coverage": element_coverage.get("element_coverage", {}),
-        },
-        "message": f"Phase 5 validation PASSED - {actual_count} threats documented",
+        "message": f"Phase 5 validation PASSED - {actual_count} vulnerabilities documented",
     }
+
+
+validate_p5_threat_inventory = validate_p5_vulnerability_inventory
 
 
 def validate_p6_validated_risks(project_root: str) -> Dict:
@@ -2738,6 +2735,8 @@ def validate_p6_validated_risks(project_root: str) -> Dict:
     - BLOCKING: All VRs have threat_refs[] (CP2)
     - BLOCKING: Count conservation formula holds (CP1)
     - WARNING: POC-xxx required for Critical/High priority
+    - WARNING: P0/P1 theoretical without gate-B blocker
+    - WARNING: verified POC missing observation/actual_result
     - WARNING: attack_chains should be defined
     """
     phase_data = load_phase_data(6, project_root)
@@ -2751,7 +2750,7 @@ def validate_p6_validated_risks(project_root: str) -> Dict:
 
     blocks = phase_data.get("blocks", phase_data)
     validated_risks = blocks.get("validated_risks", {})
-    poc_details = blocks.get("poc_details", {})
+    poc_details = blocks.get("poc_details") or phase_data.get("poc_details") or {}
     attack_chains = blocks.get("attack_chains", {})
 
     if not validated_risks:
@@ -2793,13 +2792,13 @@ def validate_p6_validated_risks(project_root: str) -> Dict:
                     "severity": "BLOCKING",
                 })
 
-            # Check threat_refs (CP2)
-            threat_refs = risk.get("threat_refs", [])
+            # Check vuln_refs / threat_refs (CP2)
+            threat_refs = _vr_source_refs(risk)
             if not threat_refs:
                 blocking_issues.append({
                     "type": "missing_threat_refs",
                     "id": vr_id,
-                    "issue": "VR missing threat_refs[]",
+                    "issue": "VR missing vuln_refs[]",
                     "severity": "BLOCKING",
                 })
             else:
@@ -2810,6 +2809,36 @@ def validate_p6_validated_risks(project_root: str) -> Dict:
             poc_ref = risk.get("related_poc", risk.get("poc_id", ""))
             if priority in ["P0", "P1", "CRITICAL", "HIGH"] and not poc_ref:
                 critical_high_without_poc.append(vr_id)
+
+    poc_entries = _iter_poc_entries(poc_details)
+    poc_by_id = {}
+    for poc in poc_entries:
+        for key in (poc.get("id"), poc.get("poc_id")):
+            if key:
+                poc_by_id[str(key)] = poc
+
+    high_theoretical_without_blocker = []
+    verified_missing_observation = []
+    for risk in risk_details:
+        if not isinstance(risk, dict):
+            continue
+        vr_id = risk.get("id", "")
+        status = _vr_validation_status(risk)
+        if _is_high_priority_risk(risk) and status == "theoretical":
+            if not _gate_b_blocker_documented(risk, validated_risks):
+                high_theoretical_without_blocker.append(vr_id)
+        if status == "verified":
+            poc_ref = risk.get("related_poc") or risk.get("poc_id") or ""
+            poc = poc_by_id.get(str(poc_ref)) if poc_ref else None
+            if poc is None:
+                for candidate in poc_entries:
+                    if candidate.get("vr_ref") == vr_id or vr_id in (
+                        candidate.get("risk_refs") or []
+                    ):
+                        poc = candidate
+                        break
+            if poc is None or not _poc_has_observation(poc):
+                verified_missing_observation.append(vr_id)
 
     # Check for forbidden RISK-xxx format
     risk_pattern = ID_PATTERNS['forbidden_risk']
@@ -2852,6 +2881,28 @@ def validate_p6_validated_risks(project_root: str) -> Dict:
             "type": "missing_poc",
             "issue": f"{len(critical_high_without_poc)} Critical/High risks without POC",
             "risks": critical_high_without_poc[:5],
+            "severity": "WARNING",
+        })
+
+    if high_theoretical_without_blocker:
+        warnings.append({
+            "type": "high_theoretical_without_blocker",
+            "issue": (
+                f"{len(high_theoretical_without_blocker)} P0/P1 risks are theoretical with no "
+                "gate-B blocker (pending prerequisites or discrepancy_notes)"
+            ),
+            "risks": high_theoretical_without_blocker[:8],
+            "severity": "WARNING",
+        })
+
+    if verified_missing_observation:
+        warnings.append({
+            "type": "verified_missing_observation",
+            "issue": (
+                f"{len(verified_missing_observation)} verified risks lack POC observation "
+                "or actual_result hitting the sink"
+            ),
+            "risks": verified_missing_observation[:8],
             "severity": "WARNING",
         })
 
@@ -3148,7 +3199,7 @@ def validate_phase(phase: int, project_root: str) -> Dict:
         2: validate_p2_l1_coverage,
         3: validate_p3_trust_boundaries,
         4: validate_p4_security_design,
-        5: validate_p5_threat_inventory,
+        5: validate_p5_vulnerability_inventory,
         6: validate_p6_validated_risks,
         7: validate_p7_mitigation_plan,
     }
@@ -3341,50 +3392,23 @@ _THREAT_REF_PATTERN = re.compile(r'threat_refs?\s*[:\|]\s*\[?([^\]\n]+)\]?', re.
 
 def extract_threat_ids_from_phase_data(phase5_data: Dict) -> Tuple[int, List[str]]:
     """
-    Extract threat IDs from phase 5 structured data.
-
-    Args:
-        phase5_data: Phase 5 data loaded via load_phase_data()
-
-    Returns:
-        Tuple of (declared_total, list_of_threat_ids)
+    Extract P5 vulnerability IDs (legacy name kept for CP1 callers).
     """
     if not phase5_data:
         return 0, []
 
-    blocks = phase5_data.get("blocks", {})
-    threat_inventory = blocks.get("threat_inventory", {})
-
-    threats = []
-
-    # Handle different data structures
-    if isinstance(threat_inventory, dict):
-        # Check for 'threats' key
-        threat_list = threat_inventory.get("threats", [])
-        if isinstance(threat_list, list):
-            for threat in threat_list:
-                if isinstance(threat, dict):
-                    threat_id = threat.get("id") or threat.get("threat_id")
-                    if threat_id:
-                        threats.append(threat_id)
-        # Check for summary total
-        summary = threat_inventory.get("summary", {})
-        declared_total = summary.get("total", len(threats))
-    elif isinstance(threat_inventory, list):
-        # Direct list of threats
-        for threat in threat_inventory:
-            if isinstance(threat, dict):
-                threat_id = threat.get("id") or threat.get("threat_id")
-                if threat_id:
-                    threats.append(threat_id)
-        declared_total = len(threats)
-    else:
-        declared_total = 0
-
-    # Deduplicate
-    threats = list(set(threats))
-
-    return declared_total, threats
+    inventory = _p5_inventory(phase5_data)
+    vulns = _p5_vuln_list(inventory)
+    ids = []
+    for item in vulns:
+        if isinstance(item, dict):
+            vid = item.get("id") or item.get("threat_id")
+            if vid:
+                ids.append(vid)
+    summary = inventory.get("summary", {}) if isinstance(inventory.get("summary"), dict) else {}
+    declared_total = summary.get("total", len(ids))
+    ids = list(dict.fromkeys(ids))
+    return declared_total, ids
 
 
 def extract_vr_mapping_from_phase_data(phase6_data: Dict) -> Dict[str, List[str]]:
@@ -3418,7 +3442,7 @@ def extract_vr_mapping_from_phase_data(phase6_data: Dict) -> Dict[str, List[str]
             vr_id = risk.get("id") or risk.get("vr_id")
             if vr_id:
                 # Get threat_refs (can be 'threat_refs', 'threat_ref', or 'source_threats')
-                refs = risk.get("threat_refs") or risk.get("threat_ref") or risk.get("source_threats", [])
+                refs = _vr_source_refs(risk)
                 if isinstance(refs, str):
                     refs = [refs]
                 elif not isinstance(refs, list):
@@ -4397,22 +4421,7 @@ def verify_p4_coverage(project_root: str, session_id: Optional[str] = None) -> D
 
 def verify_p5_element_coverage(project_root: str, session_id: Optional[str] = None) -> Dict:
     """
-    Verify P5 STRIDE analysis coverage of ALL P2 DFD elements.
-
-    Formula: ∀ element ∈ P2 → ∃ T-xxx ∈ P5 : STRIDE_covers(element)
-
-    Each DFD element type has applicable STRIDE categories:
-    - Process: S, T, R, I, D, E (all six)
-    - DataStore: T, R, I, D
-    - DataFlow: T, I, D
-    - ExternalInteractor (as source): S, R
-
-    Args:
-        project_root: Project root directory
-        session_id: Optional session ID
-
-    Returns:
-        Dict with verification status, element coverage, and STRIDE completeness
+    P5 no longer enumerates STRIDE per DFD element. Always PASS (skipped).
     """
     result = {
         "verification": "p5_element_coverage",
@@ -4430,221 +4439,10 @@ def verify_p5_element_coverage(project_root: str, session_id: Optional[str] = No
         "blockers": [],
         "warnings": [],
     }
-
-    # STRIDE applicability matrix per element type (STRIDE per Interaction)
-    STRIDE_APPLICABILITY = {
-        "Process": ["S", "T", "R", "I", "D", "E"],
-        "DataStore": ["T", "R", "I", "D"],
-        "DataFlow": ["T", "I", "D"],
-        "ExternalInteractor": ["S", "R"],
-    }
-
-    try:
-        # Load P2 and P5 data
-        p2_data = load_phase_data(2, project_root, session_id)
-        p5_data = load_phase_data(5, project_root, session_id)
-
-        if not p2_data:
-            result["status"] = "ERROR"
-            result["blockers"].append("P2 data not found")
-            return result
-
-        if not p5_data:
-            result["status"] = "ERROR"
-            result["blockers"].append("P5 data not found")
-            return result
-
-        # Extract P2 DFD elements by type
-        p2_blocks = p2_data.get("blocks", {})
-        dfd_elements = p2_blocks.get("dfd_elements", {})
-        elements = dfd_elements.get("elements", [])
-
-        # Categorize elements by type
-        elements_by_type = {
-            "Process": [],
-            "DataStore": [],
-            "DataFlow": [],
-            "ExternalInteractor": [],
-        }
-
-        if isinstance(elements, list):
-            for elem in elements:
-                if isinstance(elem, dict):
-                    elem_type = elem.get("type", "unknown")
-                    elem_id = elem.get("id", "")
-                    if elem_type in elements_by_type and elem_id:
-                        elements_by_type[elem_type].append(elem_id)
-
-        # Also check data_flows block for additional DF-xxx IDs
-        data_flows_block = p2_blocks.get("data_flows", {})
-        flows = data_flows_block.get("flows", [])
-        if isinstance(flows, list):
-            for flow in flows:
-                if isinstance(flow, dict):
-                    df_id = flow.get("id", "")
-                    if df_id and df_id not in elements_by_type["DataFlow"]:
-                        elements_by_type["DataFlow"].append(df_id)
-
-        # Extract P5 threats and map to elements
-        p5_blocks = p5_data.get("blocks", {})
-        threat_inventory = p5_blocks.get("threat_inventory", {})
-        threats = threat_inventory.get("threats", [])
-        if isinstance(threats, dict):
-            threats = list(threats.values())
-
-        # Build element → STRIDE coverage map
-        # Threat ID format: T-{STRIDE}-{ElementType}-{ElementSeq}-{ThreatSeq}
-        # e.g., T-S-P-001-001 = Spoofing threat for Process P-001
-        element_stride_coverage = {}  # elem_id → set of STRIDE letters covered
-
-        for threat in threats:
-            if not isinstance(threat, dict):
-                continue
-
-            threat_id = threat.get("id", "") or threat.get("threat_id", "")
-            target_element = threat.get("target_element", "") or threat.get("element_id", "")
-
-            # Parse threat ID to extract STRIDE category and element reference
-            # Format: T-{S}-{ElementType}-{Seq}-{Seq} or T-{S}-{ElementID}-{Seq}
-            if threat_id and threat_id.startswith("T-"):
-                parts = threat_id.split("-")
-                if len(parts) >= 3:
-                    stride_letter = parts[1]
-                    if stride_letter in STRIDE_CATEGORIES:
-                        # Try to extract element ID from threat ID or target_element
-                        elem_id = target_element
-                        if not elem_id and len(parts) >= 4:
-                            # Reconstruct element ID from parts
-                            # T-S-P-001-001 → P-001
-                            elem_type_abbrev = parts[2]
-                            elem_seq = parts[3] if len(parts) > 3 else "001"
-                            elem_id = f"{elem_type_abbrev}-{elem_seq}"
-
-                        if elem_id:
-                            if elem_id not in element_stride_coverage:
-                                element_stride_coverage[elem_id] = set()
-                            element_stride_coverage[elem_id].add(stride_letter)
-
-            # Also check element_refs or target fields
-            element_refs = threat.get("element_refs", [])
-            if isinstance(element_refs, list):
-                for ref in element_refs:
-                    if ref and threat_id.startswith("T-") and len(threat_id.split("-")) >= 2:
-                        stride_letter = threat_id.split("-")[1]
-                        if stride_letter in STRIDE_CATEGORIES:
-                            if ref not in element_stride_coverage:
-                                element_stride_coverage[ref] = set()
-                            element_stride_coverage[ref].add(stride_letter)
-
-        # Calculate coverage per element type
-        total_applicable_categories = 0
-        total_covered_categories = 0
-        uncovered_elements = []
-        partial_stride_elements = []
-
-        type_mapping = {
-            "Process": ("processes", "P-"),
-            "DataStore": ("data_stores", "DS-"),
-            "DataFlow": ("data_flows", "DF-"),
-            "ExternalInteractor": ("external_interactors", "EI-"),
-        }
-
-        for elem_type, (result_key, id_prefix) in type_mapping.items():
-            type_elements = elements_by_type[elem_type]
-            applicable_stride = set(STRIDE_APPLICABILITY.get(elem_type, []))
-            elements_with_threats = 0
-            stride_coverage_map = {}
-
-            for elem_id in type_elements:
-                covered_stride = element_stride_coverage.get(elem_id, set())
-
-                # Also check with ID prefix variations
-                if not covered_stride:
-                    for key in element_stride_coverage:
-                        if key.startswith(id_prefix) or elem_id in key:
-                            covered_stride = element_stride_coverage[key]
-                            break
-
-                stride_coverage_map[elem_id] = {
-                    s: (s in covered_stride) for s in STRIDE_CATEGORIES
-                }
-
-                applicable_for_elem = applicable_stride.intersection(set(STRIDE_CATEGORIES))
-                covered_for_elem = covered_stride.intersection(applicable_for_elem)
-
-                total_applicable_categories += len(applicable_for_elem)
-                total_covered_categories += len(covered_for_elem)
-
-                if covered_stride:
-                    elements_with_threats += 1
-                    if covered_for_elem != applicable_for_elem:
-                        missing = applicable_for_elem - covered_for_elem
-                        partial_stride_elements.append({
-                            "element_id": elem_id,
-                            "type": elem_type,
-                            "missing_stride": sorted(list(missing)),
-                        })
-                else:
-                    uncovered_elements.append({
-                        "element_id": elem_id,
-                        "type": elem_type,
-                        "applicable_stride": sorted(list(applicable_stride)),
-                    })
-
-            coverage_pct = (
-                elements_with_threats / len(type_elements) * 100
-                if type_elements else 100.0
-            )
-
-            result["element_coverage"][result_key] = {
-                "total_from_p2": len(type_elements),
-                "elements_with_threats": elements_with_threats,
-                "coverage_percentage": round(coverage_pct, 2),
-                "uncovered_elements": [e for e in uncovered_elements if e["type"] == elem_type],
-                "stride_coverage": stride_coverage_map,
-            }
-
-        # Calculate STRIDE completeness
-        stride_completeness = (
-            total_covered_categories / total_applicable_categories
-            if total_applicable_categories else 1.0
-        )
-        result["stride_completeness"] = round(stride_completeness, 4)
-
-        # Overall coverage percentage
-        total_elements = sum(len(elements_by_type[t]) for t in elements_by_type)
-        covered_elements = total_elements - len(uncovered_elements)
-        overall_coverage = (
-            covered_elements / total_elements * 100 if total_elements else 100.0
-        )
-        result["overall_coverage_percentage"] = round(overall_coverage, 2)
-
-        result["uncovered_elements"] = uncovered_elements
-        result["partial_stride_elements"] = partial_stride_elements
-
-        # Determine status
-        if uncovered_elements:
-            result["blockers"].append(
-                f"{len(uncovered_elements)} P2 elements have no STRIDE threats"
-            )
-        if partial_stride_elements:
-            result["warnings"].append(
-                f"{len(partial_stride_elements)} elements have incomplete STRIDE coverage"
-            )
-
-        if result["blockers"]:
-            result["status"] = "FAIL"
-        elif result["warnings"]:
-            result["status"] = "WARN"
-        else:
-            result["status"] = "PASS"
-
-        result["checked_at"] = datetime.now().isoformat()
-
-    except (KeyError, TypeError, AttributeError, ValueError, ZeroDivisionError, yaml.YAMLError, IOError) as e:
-        result["status"] = "ERROR"
-        result["error"] = str(e)
-
+    # P5 is vulnerability discovery (check-mate); STRIDE-per-element coverage no longer applies.
+    result["status"] = "PASS"
+    result["skipped"] = True
+    result["note"] = "P5 no longer enumerates STRIDE per DFD element"
     return result
 
 
@@ -4712,7 +4510,7 @@ def verify_p6_findings_coverage(project_root: str, session_id: Optional[str] = N
                 continue
 
             # Threat references
-            threat_refs = risk.get("threat_refs", risk.get("threats", []))
+            threat_refs = _vr_source_refs(risk)
             if isinstance(threat_refs, list):
                 p6_threat_refs.update(threat_refs)
             elif isinstance(threat_refs, str):
@@ -5143,7 +4941,7 @@ def verify_all_coverage(project_root: str, session_id: Optional[str] = None) -> 
 
     Runs:
     - verify_p4_coverage (P4 covers P1 modules + P2 data flows)
-    - verify_p5_element_coverage (P5 STRIDE covers P2 DFD elements)
+    - verify_p5_element_coverage (skipped: P5 is vulnerability discovery, not STRIDE)
     - verify_p6_findings_coverage (P6 covers P1-P5 findings)
     - verify_p8_attack_coverage (P8 pentest covers P6 attack paths)
 
@@ -5260,7 +5058,7 @@ def _auto_detect_markdown_file(phase: int, project_root: str, session_id: Option
         2: ["DFD-ANALYSIS", "DFD_ANALYSIS", "CALL-FLOW", "DATA-FLOW"],
         3: ["TRUST-BOUNDARY", "TRUST_BOUNDARY"],
         4: ["SECURITY-DESIGN", "SECURITY_DESIGN", "DESIGN-REVIEW"],
-        5: ["STRIDE-THREATS", "STRIDE_THREATS", "STRIDE-ANALYSIS"],
+        5: ["VULNERABILITIES", "VULNERABILITY", "STRIDE-THREATS", "STRIDE_THREATS", "STRIDE-ANALYSIS"],
         6: ["RISK-VALIDATION", "RISK_VALIDATION", "VALIDATED-RISKS"],
         7: ["MITIGATION", "MITIGATION-PLAN", "MITIGATION_PLAN"],
         8: ["REPORT", "ASSESSMENT-REPORT", "FINAL-REPORT"],
@@ -5273,10 +5071,12 @@ def _auto_detect_markdown_file(phase: int, project_root: str, session_id: Option
     if session_id:
         session_dir = get_phase_working_dir(project_root) / session_id
         if session_dir.exists():
+            search_dirs.append(session_dir / "reports")
             search_dirs.append(session_dir)
     else:
         current_session_dir = get_current_session_dir(project_root)
         if current_session_dir:
+            search_dirs.append(current_session_dir / "reports")
             search_dirs.append(current_session_dir)
 
     # 2. Report directory
@@ -5399,27 +5199,13 @@ def _generate_phase_summary(phase: int, phase_data: Dict) -> Dict:
             summary[block_name] = _count_items(data)
 
     elif phase == 5:
-        # P5: Threat inventory
-        threat_inventory = blocks.get("threat_inventory", {})
-
-        if isinstance(threat_inventory, dict):
-            threats = threat_inventory.get("threats", [])
-            summary["threats"] = len(threats) if isinstance(threats, list) else _count_items(threats)
-
-            # Count by STRIDE category
-            stride_counts = {"S": 0, "T": 0, "R": 0, "I": 0, "D": 0, "E": 0}
-            if isinstance(threats, list):
-                for threat in threats:
-                    if isinstance(threat, dict):
-                        threat_id = threat.get("id", "") or threat.get("threat_id", "")
-                        # Extract STRIDE letter from T-X-... format
-                        if threat_id and len(threat_id) > 2 and threat_id.startswith("T-"):
-                            stride_letter = threat_id[2]
-                            if stride_letter in stride_counts:
-                                stride_counts[stride_letter] += 1
-            summary["threats_by_stride"] = stride_counts
-        elif isinstance(threat_inventory, list):
-            summary["threats"] = len(threat_inventory)
+        inventory = _p5_inventory(phase_data)
+        vulns = _p5_vuln_list(inventory)
+        summary["vulnerabilities"] = len(vulns)
+        summary["threats"] = len(vulns)
+        sm = inventory.get("summary", {}) if isinstance(inventory.get("summary"), dict) else {}
+        summary["complete"] = sm.get("complete")
+        summary["run_status"] = sm.get("run_status")
 
     elif phase == 6:
         # P6: Validated risks
@@ -7407,7 +7193,7 @@ Examples:
     mode_group.add_argument(
         "--verify-p5-coverage",
         action="store_true",
-        help="Verify P5 STRIDE coverage of ALL P2 DFD elements"
+        help="P5 coverage check (skipped: P5 is vulnerability discovery, not STRIDE)"
     )
     mode_group.add_argument(
         "--verify-p6-coverage",

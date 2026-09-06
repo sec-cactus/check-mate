@@ -10,7 +10,7 @@
 
 ## ⚠️ 4-Phase Gating Protocol — THINKING → PLANNING → EXECUTION → REFLECTION (output each stage)
 
-> **⚠️ CHECKPOINT**: P6 — Request user confirmation after risk validation.
+> After P5 `p5_run.py` starts this continuation (any P5 terminal: complete, stop, wall-clock, crash). After `--phase-end` exit 0, continue to P7 immediately. No user confirmation. If `p6_continue.json` already shows this agent, do the work — do not start another P5.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ### 🧠 THINKING - Phase 6 Entry Gate
@@ -35,7 +35,7 @@ Validate threat exploitability, design attack paths and POC, NOT mitigations
 | P2 DFD Element Count | {actual_value} | P2_dfd_elements.yaml |
 | P3 Boundary Count | {actual_value} | P3_boundary_context.yaml |
 | P4 Gap Count | {actual_value} | P4_security_gaps.yaml |
-| P5 Threat Total | {actual_value} | P5_threat_inventory.yaml → summary.total ⬅ COUNT CONSERVATION baseline |
+| P5 Threat Total | {actual_value} | P5_vulnerability_inventory.yaml → summary.total ⬅ COUNT CONSERVATION baseline |
 
 ❓ UNKNOWNS
 - Actual exploitability of threats
@@ -68,15 +68,15 @@ Validate threat exploitability, design attack paths and POC, NOT mitigations
 # Aggregate all P1-P5 data
 python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --aggregate --phases 1,2,3,4,5 --format summary --root .
 
-# Verify P5 threat count (Count Conservation baseline)
-python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --verify-p5-coverage --root .
+# P5 inventory count (Count Conservation baseline)
+python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --query --phase 5 --summary --root .
 
 # Or read all directly
 cat .phase_working/{SESSION_ID}/data/P1_project_context.yaml
 cat .phase_working/{SESSION_ID}/data/P2_dfd_elements.yaml
 cat .phase_working/{SESSION_ID}/data/P3_boundary_context.yaml
 cat .phase_working/{SESSION_ID}/data/P4_security_gaps.yaml
-cat .phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml
+cat .phase_working/{SESSION_ID}/data/P5_vulnerability_inventory.yaml
 ```
 ⛔ If any upstream YAML does not exist or is invalid → STOP and return to complete upstream Phase
 
@@ -92,8 +92,8 @@ cat .phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml
 |---|----------|-----------------|
 | T1 | Aggregate all P1-P5 findings (F-P1-xxx, GAP-xxx, T-xxx) | Aggregated inventory |
 | T2 | Cluster related findings, create VR-xxx | Risk inventory |
-| T3 | Validate threat exploitability | verified/theoretical/pending/excluded |
-| T4 | Design POC for Critical/High threats | POC-xxx details |
+| T3 | Validate exploitability (gate A static, gate B dynamic for P0/P1) | verified/theoretical/pending/excluded |
+| T4 | Run or record POC harness for Critical/High (observation or pending blocker) | POC-xxx details |
 | T5 | Design attack paths (AP-xxx) and attack chains (AC-xxx) | Attack chains + ASCII |
 | T6 | Verify Count Conservation formula | conservation_verified = true |
 | T7 | Write final output | P6_validated_risks.yaml + MD |
@@ -130,7 +130,7 @@ Launch 4 `‖` sub-agents via `Task` tool (`subagent_type: "general-purpose"`, `
 
 **Count Conservation Verification** (MANDATORY):
 ```
-P5.threat_inventory.total = verified + theoretical + pending + excluded
+P5.vulnerability_inventory.total = verified + theoretical + pending + excluded
 ```
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -153,6 +153,8 @@ P5.threat_inventory.total = verified + theoretical + pending + excluded
 | p5_threats.coverage_percentage == 100%? | [✅/❌] |
 | All excluded_findings have documented reasons? | [✅/❌] |
 | Critical/High VR-xxx have POC-xxx details? | [✅/❌] |
+| P0/P1 theoretical have pending prerequisites or discrepancy_notes? | [✅/❌] |
+| verified POCs have observation hitting the sink? | [✅/❌] |
 | attack_chains exists with ASCII diagrams? | [✅/❌] |
 | `--phase-end` validation passed (exit 0)? | [✅/❌] |
 
@@ -170,7 +172,7 @@ P5.threat_inventory.total = verified + theoretical + pending + excluded
 
 1. **YAML** (PRIMARY): `.phase_working/{SESSION_ID}/data/P6_validated_risks.yaml`
 2. **MD** (SECONDARY): `.phase_working/{SESSION_ID}/reports/P6-RISK-VALIDATION.md`
-- **Input**: Read `P5_threat_inventory.yaml` + `P4_security_gaps.yaml` (❌ NOT .md reports)
+- **Input**: Read `P5_vulnerability_inventory.yaml` + `P4_security_gaps.yaml` (❌ NOT .md reports)
 - ❌ Writing only .md without .yaml | ✅ .yaml is the authoritative data source
 
 ### Required Data Sections in YAML
@@ -190,16 +192,18 @@ Phase 6 CANNOT complete until:
 3. Critical/High risks have POC details
 4. `.phase_working/{SESSION_ID}/reports/P6-RISK-VALIDATION.md` exists
 
+P0/P1 left `theoretical` without `discrepancy_notes` or pending `prerequisites` is a WARNING (not BLOCKING). `verified` without POC `observation` / `actual_result` is the same.
+
 ---
 
 ## Error Handling
 
 | Error | Cause | Recovery Action |
 |-------|-------|-----------------|
-| P5 YAML not found | P5 not completed | Return to P5, complete STRIDE analysis |
+| P5 YAML not found | P5 not completed | Return to P5, complete vulnerability discovery |
 | Missing previous phase data | Incomplete workflow | Document gap, proceed with available data |
 | Count conservation failure | Threat accounting error | Recount threats, verify all threat_refs |
-| POC execution blocked | Environment constraint | Mark as `pending`, document prerequisites |
+| POC execution blocked | Gate B needs hardware, optional dep that failed to build, or a non-Origin peer | Mark `pending`; `prerequisites` MUST include the command run and stderr. P6 stands up Origin-local labs itself |
 | SAST tool unavailable | Tool not installed | Skip tool evidence, document limitation |
 
 **Fallback Strategy**: If count conservation cannot be verified due to missing data, document the gap and set `conservation_verified: false` with note explaining the discrepancy.
@@ -221,13 +225,13 @@ Phase 6 CANNOT complete until:
 python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --aggregate --phases 1,2,3,4,5 --format summary --root .
 
 # Step 2: Get P5 threat inventory (PRIMARY input)
-python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --query --phase 5 --type threats --root .
+python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --query --phase 5 --type vulnerabilities --root .
 
 # Step 3: Get P4 security gaps for consolidated view
 python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --query --phase 4 --type gaps --root .
 
-# Step 4: Verify P5 count for conservation formula
-python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --verify-p5-coverage --root .
+# Step 4: P5 inventory count for conservation formula
+python ${SKILL_PATH:-$CLAUDE_SKILL_DIR}/scripts/phase_data.py --query --phase 5 --summary --root .
 ```
 
 **Or read YAML directly**:
@@ -237,12 +241,12 @@ cat .phase_working/{SESSION_ID}/data/P1_project_context.yaml
 cat .phase_working/{SESSION_ID}/data/P2_dfd_elements.yaml
 cat .phase_working/{SESSION_ID}/data/P3_boundary_context.yaml
 cat .phase_working/{SESSION_ID}/data/P4_security_gaps.yaml
-cat .phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml
+cat .phase_working/{SESSION_ID}/data/P5_vulnerability_inventory.yaml
 ```
 
 **CRITICAL**: Count Conservation Formula MUST hold:
 ```
-P5.threat_inventory.total = P6.verified + P6.theoretical + P6.pending + P6.excluded
+P5.vulnerability_inventory.total = P6.verified + P6.theoretical + P6.pending + P6.excluded
 ```
 
 Do NOT validate risks from memory. MUST read P5 threat data to verify counts!
@@ -273,7 +277,7 @@ input_aggregation:
       path: ".phase_working/{SESSION_ID}/data/P4_security_gaps.yaml"
       exists: true
     P5_threat_inventory:
-      path: ".phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml"
+      path: ".phase_working/{SESSION_ID}/data/P5_vulnerability_inventory.yaml"
       exists: true
       mandatory: true  # P6 cannot proceed without P5
 
@@ -287,7 +291,7 @@ input_aggregation:
     p3_boundaries: 6
     p3_findings: 3           # F-P3-xxx count
     p4_security_gaps: 12     # GAP-xxx count
-    p5_threats: 67           # T-xxx count (PRIMARY for conservation)
+    p5_threats: 67           # VULN-xxx count (PRIMARY for conservation)
 
   # Count Conservation Verification
   count_conservation:
@@ -410,7 +414,7 @@ Read ALL phase data files and extract findings:
 .phase_working/{SESSION_ID}/data/P2_dfd_elements.yaml       → dataflow_findings
 .phase_working/{SESSION_ID}/data/P3_boundary_context.yaml   → boundary_findings
 .phase_working/{SESSION_ID}/data/P4_security_gaps.yaml      → security_gaps
-.phase_working/{SESSION_ID}/data/P5_threat_inventory.yaml   → threat_inventory
+.phase_working/{SESSION_ID}/data/P5_vulnerability_inventory.yaml   → threat_inventory
 ```
 
 | Source | Finding Types | ID Format | Data Block |
@@ -419,7 +423,7 @@ Read ALL phase data files and extract findings:
 | P2 | DFD/dataflow issues | F-P2-xxx | `dataflow_findings` |
 | P3 | Boundary issues | F-P3-xxx | `boundary_findings` |
 | P4 | Security gaps | GAP-xxx | `security_gaps` |
-| P5 | STRIDE threats | T-xxx | `threat_inventory` |
+| P5 | Vulnerabilities | VULN-xxx | `vulnerability_inventory` |
 
 ### Step 2: Cluster Related Findings
 
@@ -436,13 +440,13 @@ clustering_rules:
 
 ### Step 3: Deduplicate and Merge
 
-Similar threats targeting the same vulnerability should be merged into a single ValidatedRisk with multiple `threat_refs` and `finding_refs`.
+Similar P5 vulnerabilities targeting the same issue should be merged into a single ValidatedRisk with multiple `vuln_refs` and `finding_refs`.
 
 ```yaml
 # Example: Multiple findings merged into one VR
 validated_risk:
   id: VR-001
-  threat_refs: [T-S-P-001-001, T-E-P-001-002]  # From P5
+  vuln_refs: [VULN-001, VULN-002]  # From P5
   finding_refs: [F-P1-003, F-P2-007, GAP-002]  # From P1-P4
 ```
 
@@ -457,11 +461,11 @@ For each potential risk:
 ### Step 5: Verify Count Conservation
 
 ```
-P5.threat_inventory.total = verified + theoretical + pending + excluded
+P5.vulnerability_inventory.total = verified + theoretical + pending + excluded
 ```
 
 All findings (F-P1-xxx, F-P2-xxx, F-P3-xxx, GAP-xxx, T-xxx) must be:
-- Referenced in at least one VR's `threat_refs[]` or `finding_refs[]`, OR
+- Referenced in at least one VR's `vuln_refs[]` or `finding_refs[]`, OR
 - Marked as `excluded` with documented reason
 
 ---
@@ -470,21 +474,68 @@ All findings (F-P1-xxx, F-P2-xxx, F-P3-xxx, GAP-xxx, T-xxx) must be:
 
 | Status | Symbol | Meaning | Criteria |
 |--------|--------|---------|----------|
-| verified | ✅ | POC executed successfully | Attack reproduced |
-| pending | ⚠️ | Needs manual verification | Requires specific environment |
-| theoretical | 📋 | Code analysis shows exploitable | Not yet tested |
-| excluded | ❌ | Confirmed not exploitable | Mitigations exist |
+| verified | ✅ | Gate B executed; sink hit | Observation (ASan frame, unauthorized response, crash stack) names the cited sink |
+| pending | ⚠️ | Gate B blocked after a real setup attempt | Hardware / optional dep build-not-found / missing `/dev/kvm` / non-Origin peer — with command + stderr in `prerequisites` |
+| theoretical | 📋 | Gate A closed; Gate B not run | Allowed for Medium/Low. P0/P1 only with `discrepancy_notes` or pending-style `prerequisites` explaining why Gate B was skipped |
+| excluded | ❌ | Gate A failed or runtime contradicts the claim | P5 false positive, already fixed in this tree, or path not reachable |
+
+Empty "environment insufficient" is not a status. Compiling Origin, installing documented deps, starting a local process, and writing a fake peer are **P6's job**, not a pending reason.
+
+---
+
+## Gate A / Gate B (P6 validation)
+
+P5 `VULN-xxx` items are claims. P6 validates each one. The control session stands up a lab from Origin under `.phase_working/{SESSION_ID}/p6-lab/` (build artifacts, fixtures, harness logs). That directory is not a deliverable; do not paste exploit samples into published Markdown.
+
+**Gate A — static (required for every VULN)**  
+Re-read the cited file:line on **this checkout**. Confirm attacker-controlled input → missing check → dangerous operation. If the path is gone or never existed → `excluded`.
+
+**Gate B — dynamic (default for P0/P1)**  
+Run the Origin-built binary (or the project's own test harness) so the cited sink actually executes. Prefer in-tree tests (qtest, iotest, pytest, go test). `poc_code` may be a **local harness command**; it must not be a packaged exploit, and it must not target hosts other than this Origin.
+
+```text
+Gate A fail → excluded
+Gate A pass, not P0/P1 → theoretical (Gate B optional)
+Gate A pass, P0/P1
+  → Origin+this machine can reach the sink → run Gate B
+       → observation hits sink → verified
+       → ran but contradicts claim → excluded
+       → ran but never entered sink → fix harness or pending with log
+  → cannot reach sink (see pending table) after a failed setup attempt → pending
+```
+
+**Pending is only for** (after trying to build/start; record command + stderr):
+
+- Missing kernel/hardware (`/dev/kvm`, GPU, real USB token)
+- Optional dependency the build system reports not found
+- Cross target/toolchain that cannot be installed here
+- A second party that cannot be replaced by a local stub
+- Policy: no traffic to non-Origin hosts
+
+Not pending: "not compiled yet", "too heavy to boot a full guest" when a unit/qtest can enter the sink, "no pre-provisioned lab".
+
+**Evidence on each POC** (High/Critical):
+
+| Field | Role |
+|-------|------|
+| `harness` | Reproducible command or in-tree test name |
+| `input_class` | What was oversized/forged (not a full malicious blob in the report) |
+| `sink` | file:function:line |
+| `observation` | ASan first frame, HTTP summary, exit code — must mention the sink for `verified` |
+| `poc_code` | Optional; local command/script against Origin only |
+
+`verified` without `observation` (or non-empty `actual_result`) is a WARNING at `--phase-end`.
 
 ---
 
 ## Count Conservation Rule
 
 ```
-P5.threat_inventory.total = verified + theoretical + pending + excluded
+P5.vulnerability_inventory.total = verified + theoretical + pending + excluded
 ```
 
 **Every threat from P5 MUST be accounted for in P6**:
-- Either in a ValidatedRisk's `threat_refs[]`
+- Either in a ValidatedRisk's `vuln_refs[]`
 - Or marked as `excluded` with documented reason
 
 ---
@@ -517,18 +568,23 @@ risk_summary:
 
 ### Part 2: POC Details
 
-Every Critical/High threat MUST have a complete POC:
+Every Critical/High threat MUST have a POC record. Prefer a **harness** (in-tree test or local command) over exploit source. `poc_code` is optional.
 
 ```yaml
 poc_details:
   - poc_id: POC-001
-    threat_ref: T-S-P-001-001
+    threat_ref: VULN-001
     stride_type: S
     verification_status: verified
     exploitation_difficulty: medium
+    harness: "pytest tests/test_auth.py::test_rejects_unsigned_jwt -q"
+    input_class: "JWT with signature verification disabled on this Origin"
+    sink: "src/api/auth.py:verify_token:45"
+    observation: |
+      test_rejects_unsigned_jwt failed: unsigned token accepted (200, role=admin).
+      Stack/log names verify_token. Lab: .phase_working/{SESSION}/p6-lab/
     prerequisites:
-      - "Valid user session"
-      - "Knowledge of target user ID"
+      - "Origin app built and tests run locally (P6 starts it)"
     vulnerability_location:
       file_path: "src/api/auth.py"
       function_name: "verify_token"
@@ -538,35 +594,15 @@ poc_details:
           # Missing signature verification
           return jwt.decode(token, options={"verify_signature": False})
     exploitation_steps:
-      - "Obtain any valid JWT token"
-      - "Modify payload to change user_id"
-      - "Send modified token to API"
+      - "Build and run this repository's test or local server"
+      - "Submit an unsigned/forged token to the local Origin endpoint or unit test"
     poc_code: |
-      import jwt
-      import requests
-
-      # 1. Get valid token
-      original_token = "eyJ..."
-
-      # 2. Decode without verification
-      payload = jwt.decode(original_token, options={"verify_signature": False})
-
-      # 3. Modify user_id
-      payload["user_id"] = "admin"
-
-      # 4. Re-encode (any key works)
-      malicious_token = jwt.encode(payload, "any_key", algorithm="HS256")
-
-      # 5. Use malicious token
-      response = requests.get(
-          "https://target.com/api/user/profile",
-          headers={"Authorization": f"Bearer {malicious_token}"}
-      )
-      print(response.json())
+      # Optional. Local Origin only — not a report-packaged exploit.
+      # pytest tests/test_auth.py::test_rejects_unsigned_jwt
     expected_result: |
-      {"status": "success", "user": {"id": "admin", "role": "administrator"}}
+      Unsigned token must be rejected (401) once fixed; today Gate B shows 200 + admin.
     actual_result: |
-      Successfully retrieved admin profile
+      See observation.
     risk_assessment:
       complexity: medium
       attack_vector: network
@@ -580,7 +616,7 @@ poc_details:
 risk_details:
   - risk_id: VR-001
     title: "JWT Signature Verification Bypass"
-    threat_refs: [T-S-P-001-001, T-E-P-001-002]  # MANDATORY
+    vuln_refs: [VULN-001, VULN-002]  # MANDATORY
     finding_refs: [GAP-001]
     stride_types: [S, E]
     priority: P0
@@ -948,7 +984,7 @@ findings_coverage_verification:
     p2_file: "P2_dfd_elements.yaml"
     p3_file: "P3_boundary_context.yaml"
     p4_file: "P4_security_gaps.yaml"
-    p5_file: "P5_threat_inventory.yaml"
+    p5_file: "P5_vulnerability_inventory.yaml"
 
   # P1 Architecture Findings Coverage
   p1_findings:
@@ -1020,7 +1056,7 @@ findings_coverage_verification:
 - Every F-P2-xxx finding must be in some VR's `finding_refs[]` OR in `excluded_findings[]`
 - Every F-P3-xxx finding must be in some VR's `finding_refs[]` OR in `excluded_findings[]`
 - Every GAP-xxx must be in some VR's `finding_refs[]` OR in `excluded_findings[]`
-- Every T-xxx must be in some VR's `threat_refs[]` OR in `excluded_findings[]`
+- Every VULN-xxx must be in some VR's `vuln_refs[]` OR in `excluded_findings[]`
 - Count Conservation: `P5.total == verified + theoretical + pending + excluded`
 
 **BLOCKING**: `coverage_percentage < 100%` for any phase's findings
@@ -1077,6 +1113,8 @@ poc_to_testcase_mapping:
 | Count conservation formula balances | BLOCKING |
 | All excluded_findings have documented reasons | BLOCKING |
 | Critical/High risks have POC details | BLOCKING |
+| P0/P1 theoretical without discrepancy_notes or pending prerequisites | WARNING |
+| verified POC missing observation/actual_result | WARNING |
 | attack_chains section present | WARNING |
 | ASCII diagrams in attack chains | WARNING |
 | Attack trees for complex risk clusters | INFO |

@@ -1,0 +1,10 @@
+.fact-graph/
+config.toml
+.env
+.env.*
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.swp
+.DS_Store

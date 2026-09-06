@@ -1,0 +1,44 @@
+# check-mate P5 run config. Copy into the run dir (orchestrator init --config).
+# Set runtime.cwd to the ABSOLUTE path of the analyzed project before starting.
+
+[runtime]
+max_workers = 4          # 1 reasoner + up to 3 explorers
+interval = 3
+max_reason_rounds = 1000000
+max_facts = 1000000
+wallclock_budget = 21600  # 6 hours; drain in-flight workers, harvest, enter P6. SIGTERM does the same (status=stopped).
+prompt_group = "p5"
+# cwd = "/absolute/path/to/project"
+
+[tasks.bootstrap]
+timeout = 1800
+conclude_timeout = 600
+[tasks.reason]
+timeout = 300
+max_intents = 4
+[tasks.explore]
+timeout = 1200
+conclude_timeout = 600
+
+[[worker]]
+name = "reasoner"
+command = "agent"
+task_types = ["bootstrap", "reason"]
+max_running = 1
+priority = 9
+
+[[worker]]
+name = "explorer"
+command = "agent"
+task_types = ["explore"]
+max_running = 3
+priority = 0
+
+# Optional. When present, a terminal run (completed/stopped/budget_*/crash)
+# harvests P5 YAML and runs --phase-end. scripts/p5_run.py then starts P6.
+# P5 init fills these absolute paths.
+# [handoff]
+# project_root = "/absolute/path/to/origin"
+# data_dir = "/absolute/path/to/Risk_Assessment_Report/.phase_working/SESSION/data"
+# reports_dir = "/absolute/path/to/Risk_Assessment_Report/.phase_working/SESSION/reports"
+# skill_dir = "/absolute/path/to/check-mate"

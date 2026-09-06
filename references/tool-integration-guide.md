@@ -29,7 +29,7 @@ On-demand reference for MCP-based code analysis tools available during threat mo
 | SARIF alert analysis | ql-mcp | `sarif_list_rules(sarif="<path>")` | — |
 | Dead code detection | CGC | `find_dead_code(repo_path="<target>")` | — |
 | Complexity hotspots | CGC | `find_most_complex_functions(top_n=20)` | — |
-| **P5: STRIDE Analysis** | | | |
+| **P5: Vulnerability Discovery** | | | |
 | CWE vulnerability detection (C/C++) | Joern | `run_cwe_queries(cpg_path="<cpg>")` (15 CWE checks) | CodeQL security suites |
 | Inter-procedural taint analysis | Joern | `joern` REPL: `snk.reachableByFlows(src).l` | — |
 | Source-to-sink data flow | Luoshu | `luoshu_query_chain(symbol="<source>", direction="outbound", max_depth=5)` | Joern taint |

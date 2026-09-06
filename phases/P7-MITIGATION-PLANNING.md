@@ -10,7 +10,7 @@
 
 ## ⚠️ 4-Phase Gating Protocol — THINKING → PLANNING → EXECUTION → REFLECTION (output each stage)
 
-> **⚠️ CHECKPOINT**: P7 — Request user confirmation after mitigation planning.
+> After `--phase-end` exit 0, continue to P8 immediately. No user confirmation.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ### 🧠 THINKING - Phase 7 Entry Gate
@@ -348,7 +348,7 @@ mitigation_plan:
     - id: MIT-001
       title: "Enable JWT Signature Verification"
       risk_refs: [VR-001]                  # MANDATORY: Link to risks
-      threat_refs: [T-S-P-001-001, T-E-P-001-002]
+      vuln_refs: [T-S-P-001-001, T-E-P-001-002]
       priority: P0
       effort: LOW                          # LOW/MEDIUM/HIGH
       implementation_time: "2 hours"
