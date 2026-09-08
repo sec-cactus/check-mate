@@ -1334,6 +1334,9 @@ class Orchestrator:
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 continue
+            if str(entry.get("type") or "").strip().lower() == "stop":
+                self.request_stop()
+                continue
             hint = add_hint(self.board, str(entry.get("content", "")), str(entry.get("creator", "human")))
             self.event("hint_added", hint=hint["id"], creator=hint["creator"])
             log("吸收 hint %s: %s", hint["id"], hint["content"][:100])

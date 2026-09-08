@@ -1,0 +1,10 @@
+.git
+**/.git
+**/__pycache__
+**/*.pyc
+**/.venv
+**/venv
+**/.DS_Store
+.fact-graph/
+fact-graph-main.zip
+Risk_Assessment_Report/

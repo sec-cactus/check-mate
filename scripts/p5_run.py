@@ -446,6 +446,10 @@ def _port_free(host: str, port: int) -> bool:
         sock.close()
 
 
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def start_ui(run_root: Path, host: str, port: int) -> subprocess.Popen | None:
     if not UI_PY.is_file():
         log(f"找不到 UI: {UI_PY}")
@@ -531,8 +535,10 @@ def main() -> int:
             if skip:
                 log(f"board 已是 {skip}, 跳过编排器, 直接 harvest/P6")
             else:
-                if not args.no_ui:
+                if not (args.no_ui or _env_flag("FLAME_NO_P5_UI")):
                     ui_proc = start_ui(run_dir.parent, args.ui_host, args.ui_port)
+                else:
+                    log("跳过 fact-graph UI (--no-ui / FLAME_NO_P5_UI)")
                 try:
                     orch_code = run_orchestrator(run_dir)
                 except Exception as exc:

@@ -122,7 +122,7 @@ FOR each phase N in [1..8]:
     8. IF exit == 0: Update session meta, continue to N+1
 ```
 
-P5 exception: run `scripts/p5_run.py --run-dir …` (you may background it). It starts the fact-graph UI, runs the orchestrator, SIGTERMs the UI when P5 ends, harvests on every terminal (`completed` / `stopped` / `budget_exceeded` / crash), and starts P6→P7→P8. Do not start a second UI or a second P6 unless `p6_continue.json` is `failed`. P6 and P7 have no user confirmation gate.
+P5 exception: run `scripts/p5_run.py --run-dir …` (you may background it). By default it starts the fact-graph UI, runs the orchestrator, SIGTERMs the UI when P5 ends, harvests on every terminal (`completed` / `stopped` / `budget_exceeded` / crash), and starts P6→P7→P8. Under Flame/Fleet (`FLAME_NO_P5_UI=1` or `--no-ui`) do **not** start `serve.py` / 8720 — the control plane shows the board. Do not start a second UI or a second P6 unless `p6_continue.json` is `failed`. P6 and P7 have no user confirmation gate.
 
 ---
 
