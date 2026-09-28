@@ -1,27 +1,24 @@
-# check-mate image: Cursor CLI (`agent`) + this skill + Python helpers.
+# check-mate image: opencode CLI + this skill + Python helpers.
 #
 # Build:
 #   docker build -t check-mate .
 #
 # Run (mount the project to audit as /work):
 #   docker run --rm -it \
-#     -e CURSOR_API_KEY \
 #     -v /path/to/project:/work \
-#     -p 8720:8720 \
 #     check-mate
 #
 # Then in the agent session: /check-mate  (skill lives at /opt/check-mate)
 #
-# Headless:
+# Headless (opencode):
 #   docker run --rm \
-#     -e CURSOR_API_KEY \
 #     -v /path/to/project:/work \
-#     -p 8720:8720 \
-#     check-mate agent -p --force --trust --workspace /work -- \
+#     -v ~/.local/share/opencode/auth.json:/root/.local/share/opencode/auth.json:ro \
+#     check-mate opencode run -m opencode-go/deepseek-v4-flash --auto --dir /work -- \
 #       "Read /opt/check-mate/SKILL.md and run check-mate on /work"
 #
-# Do not bake CURSOR_API_KEY into the image. Get a key from
-# https://cursor.com/dashboard/integrations
+# Do not bake opencode credentials into the image. Mount ~/.local/share/opencode/auth.json
+# read-only at runtime.
 #
 # Gate B compilers (jdk, golang-go, gcc, …) belong with the *target* tree,
 # not this skill image. Install them in a derived Dockerfile if you need them.
@@ -46,10 +43,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         sqlite3 \
     && rm -rf /var/lib/apt/lists/*
 
-# Cursor CLI (`agent`). Official installer; workers inherit this binary.
-RUN curl -fsS https://cursor.com/install | bash \
-    && test -x /root/.local/bin/agent \
-    && agent --version
+# opencode CLI. Installed via npm; workers inherit this binary.
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/* \
+    && npm install -g opencode-ai@1.18.21 \
+    && test -x "$(which opencode)" \
+    && opencode --version
 
 RUN pip install --no-cache-dir "pyyaml>=6.0"
 
@@ -71,4 +71,4 @@ WORKDIR /work
 EXPOSE 8720
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-CMD ["agent"]
+CMD ["opencode"]

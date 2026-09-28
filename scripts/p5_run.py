@@ -258,13 +258,17 @@ Work only in {root}. No user checkpoint between P6, P7, and P8.
 """
 
 
-def find_agent() -> str | None:
+def find_agent() -> tuple[str, str] | None:
+    """Locate the agent CLI. Returns (command, kind) where kind is 'cursor' or 'opencode'."""
     found = shutil.which("agent")
     if found:
-        return found
+        return found, "cursor"
     fallback = Path.home() / ".local" / "bin" / "agent"
     if fallback.is_file() and os.access(fallback, os.X_OK):
-        return str(fallback)
+        return str(fallback), "cursor"
+    found = shutil.which("opencode")
+    if found:
+        return found, "opencode"
     return None
 
 
@@ -289,8 +293,8 @@ def spawn_p6(cfg: dict[str, str], run_dir: Path, run_status: str, timeout: float
             return _wait_existing_p6(existing, timeout, state_path)
         return existing or {"status": "failed", "error": "p6_lock_busy"}
 
-    agent = find_agent()
-    if not agent:
+    found = find_agent()
+    if not found:
         payload = {
             "at": now_iso(),
             "status": "failed",
@@ -305,6 +309,7 @@ def spawn_p6(cfg: dict[str, str], run_dir: Path, run_status: str, timeout: float
             pass
         return payload
 
+    agent, kind = found
     prompt_path = run_dir / "p6_continue_prompt.md"
     prompt_path.write_text(p6_prompt(cfg, run_dir, run_status), encoding="utf-8")
     short = (
@@ -312,12 +317,21 @@ def spawn_p6(cfg: dict[str, str], run_dir: Path, run_status: str, timeout: float
         f"then P7 then P8. No confirmation. Do not restart P1-P5 or fact-graph."
     )
     log_path = run_dir / "p6_continue.log"
-    cmd = [
-        agent, "-p", "--output-format", "text", "--trust",
-        "--force", "--approve-mcps", "--sandbox", "disabled",
-        "--workspace", cfg["project_root"],
-        "--", short,
-    ]
+    if kind == "opencode":
+        model = os.environ.get("OPENCODE_MODEL", "opencode-go/deepseek-v4-flash")
+        cmd = [
+            agent, "run", "-m", model, "--auto", "--dir", cfg["project_root"],
+            "--", short,
+        ]
+    else:
+        cmd = [
+            agent, "-p", "--output-format", "text", "--trust",
+            "--force", "--approve-mcps", "--sandbox", "disabled",
+            "--workspace", cfg["project_root"],
+            "--", short,
+        ]
+    # Cairn build_exec_process analog: kernel-enforced hard timeout on the agent.
+    cmd = ["timeout", "-k", "10", f"{int(timeout)}s"] + cmd
     env = os.environ.copy()
     env["SKILL_PATH"] = cfg["skill_dir"]
     env["CLAUDE_SKILL_DIR"] = cfg["skill_dir"]
@@ -370,8 +384,10 @@ def _wait_existing_p6(existing: dict, timeout: float, state_path: Path | None = 
     while pid_alive(pid) and time.monotonic() < deadline:
         time.sleep(5)
     if pid_alive(pid):
-        existing["status"] = "started"
+        # PIC: terminal failure instead of an indefinite "started".
+        existing["status"] = "failed"
         existing["error"] = "wait_timeout"
+        existing["ended_at"] = now_iso()
     else:
         existing["status"] = "done"
         existing["ended_at"] = now_iso()
@@ -393,11 +409,17 @@ def _wait_p6_proc(proc: subprocess.Popen, state_path: Path, payload: dict,
         try:
             code = proc.wait(timeout=120)
         except subprocess.TimeoutExpired:
-            payload["status"] = "started"
+            # PIC: emit a TERMINAL state so the supervisor stops waiting.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+            payload["status"] = "failed"
             payload["error"] = "p6_timeout_still_running"
             payload["pid"] = proc.pid
+            payload["ended_at"] = now_iso()
             write_json(state_path, payload)
-            log("P6 仍在运行; 已 SIGTERM, 不 SIGKILL")
+            log("P6 超时且不退出, 已 SIGKILL, 标记 failed")
             return payload
     finally:
         try:
@@ -520,6 +542,10 @@ def main() -> int:
     parser.add_argument("--ui-port", type=int, default=8720)
     args = parser.parse_args()
     run_dir = Path(args.run_dir).resolve()
+    try:
+        (run_dir / ".p5_run.pid").write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
     if not (run_dir / "board.json").is_file():
         print(f"run-dir 缺少 board.json: {run_dir}", file=sys.stderr)
         return 1

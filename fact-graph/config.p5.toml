@@ -6,7 +6,7 @@ max_workers = 4          # 1 reasoner + up to 3 explorers
 interval = 3
 max_reason_rounds = 1000000
 max_facts = 1000000
-wallclock_budget = 21600  # 6 hours; drain in-flight workers, harvest, enter P6. SIGTERM does the same (status=stopped).
+wallclock_budget = 10800  # 3 hours; drain in-flight workers, harvest, enter P6. SIGTERM does the same (status=stopped).
 prompt_group = "p5"
 # cwd = "/absolute/path/to/project"
 
@@ -22,14 +22,16 @@ conclude_timeout = 600
 
 [[worker]]
 name = "reasoner"
-command = "agent"
+command = "opencode"
+env = { OPENCODE_MODEL = "opencode-go/deepseek-v4-flash" }
 task_types = ["bootstrap", "reason"]
 max_running = 1
 priority = 9
 
 [[worker]]
 name = "explorer"
-command = "agent"
+command = "opencode"
+env = { OPENCODE_MODEL = "opencode-go/deepseek-v4-flash" }
 task_types = ["explore"]
 max_running = 3
 priority = 0

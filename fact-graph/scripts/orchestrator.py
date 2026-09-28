@@ -22,6 +22,7 @@ import random
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -49,6 +50,16 @@ BOOTSTRAP_CREATOR = "dispatcher.bootstrap"
 WORKER_COOLDOWN_SECONDS = 15
 WORKER_COOLDOWN_MAX_SECONDS = 300
 SPAWN_FAIL_STREAK_TO_STOP = 8
+# Lifecycle guards (mirrors Cairn's "conclude is an in-task fallback" model):
+# - bootstrap/main is run at most once; a failed conclude must NOT trigger a
+#   full bootstrap re-run (which wastes the whole bootstrap timeout again).
+# - conclude is retried a bounded number of times with a fresh session.
+MAX_BOOTSTRAP_DISPATCHES = 1
+MAX_CONCLUDE_ATTEMPTS = 2
+# Extra grace beyond a task's own timeout before the watchdog force-kills it.
+STUCK_TASK_GRACE_SECONDS = 90
+# Cache window for the pre-dispatch model endpoint probe.
+HEALTH_CACHE_SECONDS = 20
 STUCK_TICKS_TO_FINALIZE = 10
 HANDOFF_TERMINAL = frozenset({"completed", "stopped", "budget_exceeded", "budget_exhausted"})
 CURSOR_COMMAND_ALIASES = {"claude": "agent", "cursor": "agent", "cursor-agent": "agent"}
@@ -124,11 +135,26 @@ def load_board(run_dir: Path) -> dict:
         return json.load(fh)
 
 
-def save_board(run_dir: Path, board: dict) -> None:
-    tmp = run_dir / "board.json.tmp"
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write text atomically and durably (tmp + fsync + replace + dir fsync)."""
+    tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(board, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, run_dir / "board.json")
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    try:
+        dfd = os.open(str(path.parent), os.O_DIRECTORY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def save_board(run_dir: Path, board: dict) -> None:
+    _atomic_write_text(run_dir / "board.json", json.dumps(board, ensure_ascii=False, indent=2))
 
 
 def _next_id(items: list[dict], prefix: str) -> str:
@@ -341,7 +367,12 @@ def resolve_agent_command(command: str) -> str:
 
 
 def cursor_create_chat(command: str, env: dict[str, str], cwd: str) -> str | None:
-    """预创建 Cursor chat, 使超时后的 conclude 仍能 --resume 同一会话。"""
+    """预创建 agent chat, 使超时后的 conclude 仍能 --resume 同一会话。
+
+    opencode 用 `run -s <session>` 续跑且不提供 create-chat, 返回 None。
+    """
+    if "opencode" in command.lower() or command.endswith("opencode.exe"):
+        return None
     try:
         proc = subprocess.run(
             [command, "create-chat"],
@@ -551,10 +582,53 @@ def expand_env(env: dict[str, str]) -> dict[str, str]:
 
 
 def unwrap_cursor_stdout(text: str) -> tuple[str, str | None]:
-    """解析 `agent -p --output-format json` 信封, 取出助手正文与 session_id。"""
+    """解析 agent stdout, 取出助手正文与 session_id。
+
+    Cursor `agent -p --output-format json` 输出单 JSON 信封；
+    opencode `run --format json` 输出 NDJSON 事件流:
+      {"type":"text","sessionID":"ses_...","part":{"type":"text","text":"..."}}
+    session id 在顶层 `sessionID` (旧版在 `session.id`)。
+    """
     stripped = (text or "").strip()
     if not stripped:
         return "", None
+    # opencode NDJSON stream: keep the assistant text, capture session id.
+    if "\n" in stripped:
+        sid = None
+        body_parts: list[str] = []
+        for line in stripped.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(obj, dict):
+                continue
+            # session id: opencode top-level "sessionID"; legacy nested "session.id"
+            if isinstance(obj.get("sessionID"), str) and not sid:
+                sid = obj["sessionID"]
+            sess = obj.get("session")
+            if isinstance(sess, dict) and isinstance(sess.get("id"), str) and not sid:
+                sid = sess["id"]
+            # opencode text event: {"type":"text","part":{"type":"text","text":...}}
+            if obj.get("type") == "text":
+                part = obj.get("part")
+                if isinstance(part, dict) and isinstance(part.get("text"), str):
+                    if part["text"].strip():
+                        body_parts.append(part["text"])
+                elif isinstance(obj.get("text"), str) and obj["text"].strip():
+                    body_parts.append(obj["text"])
+            # legacy assistant message envelope
+            if obj.get("type") == "message":
+                msg = obj.get("message")
+                if isinstance(msg, dict) and msg.get("role") == "assistant":
+                    content = msg.get("content")
+                    if isinstance(content, str) and content.strip():
+                        body_parts.append(content)
+        if sid or body_parts:
+            return "\n".join(body_parts), sid
     try:
         obj = json.loads(stripped)
     except json.JSONDecodeError:
@@ -565,31 +639,54 @@ def unwrap_cursor_stdout(text: str) -> tuple[str, str | None]:
         if isinstance(result, dict):
             result = json.dumps(result, ensure_ascii=False)
         return str(result), (str(sid) if sid else None)
+    # Single-line opencode text envelope.
+    if isinstance(obj, dict) and obj.get("type") == "text":
+        part = obj.get("part")
+        body = part.get("text") if isinstance(part, dict) else obj.get("text")
+        sid = obj.get("sessionID")
+        return str(body or ""), (str(sid) if sid else None)
     return text or "", None
 
 
 def extract_json(text: str) -> dict | None:
-    """从 stdout 全文中提取最后一个合法 JSON 对象(优先含 accepted/data 键)。"""
+    """从 stdout 全文中提取 JSON 对象(优先含 accepted/data 键)。
+
+    以“首个可完整解析且含 accepted/data 的对象”为准（Cairn 同款），可容忍
+    对象之后的尾部噪声；若都不行再退回全文整体解析，最后退回首个合法 dict
+    （Cairn `_unwrap_wrapped_payload` 的未包裹回退）。
+    """
     stripped = text.strip()
     decoder = json.JSONDecoder()
 
-    def _try(segment: str) -> dict | None:
-        braces = list(re.finditer(r"\{", segment))[-50:]
-        for match in reversed(braces):
+    def _try(segment: str, require_keys: bool = True) -> dict | None:
+        for match in re.finditer(r"\{", segment):
             try:
                 obj, _end = decoder.raw_decode(segment, match.start())
             except json.JSONDecodeError:
                 continue
-            if isinstance(obj, dict) and ("accepted" in obj or "data" in obj):
+            if isinstance(obj, dict) and (not require_keys or ("accepted" in obj or "data" in obj)):
                 return obj
         return None
 
     fenced = re.findall(r"```(?:json)?\s*\n?(.*?)```", stripped, re.DOTALL)
-    for block in reversed(fenced):
+    for block in fenced:
         found = _try(block)
         if found is not None:
             return found
-    return _try(stripped)
+    try:
+        obj = json.loads(stripped)
+        if isinstance(obj, dict):
+            return obj
+    except json.JSONDecodeError:
+        pass
+    found = _try(stripped)
+    if found is not None:
+        return found
+    for block in fenced:
+        found = _try(block, require_keys=False)
+        if found is not None:
+            return found
+    return _try(stripped, require_keys=False)
 
 
 def run_process(cmd: list[str], env: dict[str, str], cwd: str, timeout: float,
@@ -699,7 +796,16 @@ def mock_execute(worker: WorkerConfig, prompt: str, timeout: float) -> PhaseResu
 
 
 def build_cursor_cmd(worker: WorkerConfig, prompt: str, session: str, cwd: str) -> list[str]:
-    """构造 Cursor CLI (`agent`) 非交互调用。"""
+    """构造 agent CLI 非交互调用（Cursor `agent` 或 opencode）。"""
+    if "opencode" in str(worker.command).lower() or str(worker.command).endswith("opencode.exe"):
+        cmd = [worker.command, "run"]
+        model = worker.env.get("OPENCODE_MODEL") or worker.env.get("CURSOR_MODEL")
+        if model:
+            cmd += ["-m", model]
+        if session:
+            cmd += ["-s", session]
+        cmd += ["--auto", "--format", "json", "--dir", cwd or "/work", "--", prompt]
+        return cmd
     cmd = [worker.command, *worker.args]
     cmd += ["-p", "--output-format", "json", "--trust"]
     if worker.skip_permissions:
@@ -740,6 +846,21 @@ def _accepted(result: PhaseResult) -> bool | None:
     return bool(result.parsed.get("accepted"))
 
 
+def _unwrap_payload(payload: object) -> tuple[bool, dict | None]:
+    """Cairn `_unwrap_wrapped_payload` 等价物: 返回 (accepted, data)。
+
+    包裹式 {accepted, data} 解出 data; 未包裹对象视作已接受且对象本身即 data。
+    """
+    if not isinstance(payload, dict):
+        return False, None
+    if "accepted" in payload:
+        if not bool(payload.get("accepted")):
+            return False, None
+        data = payload.get("data")
+        return True, (data if isinstance(data, dict) else None)
+    return True, payload
+
+
 def board_goal_text(board: dict) -> str:
     for fact in board.get("facts") or []:
         if fact.get("id") == "goal":
@@ -758,8 +879,8 @@ VULNS_FACT_ID = re.compile(r"^f\d+$", re.IGNORECASE)
 
 
 def valid_complete_desc(result: PhaseResult) -> str | None:
-    data = (result.parsed or {}).get("data")
-    if not isinstance(data, dict):
+    ok, data = _unwrap_payload(result.parsed)
+    if not ok or not isinstance(data, dict):
         return None
     complete = data.get("complete")
     if not isinstance(complete, dict):
@@ -785,8 +906,8 @@ def complete_has_intent_hits(description: str) -> bool:
 
 
 def valid_fact_only(result: PhaseResult) -> str | None:
-    data = (result.parsed or {}).get("data")
-    if not isinstance(data, dict):
+    ok, data = _unwrap_payload(result.parsed)
+    if not ok or not isinstance(data, dict):
         return None
     fact = data.get("fact")
     if not isinstance(fact, dict):
@@ -796,8 +917,8 @@ def valid_fact_only(result: PhaseResult) -> str | None:
 
 
 def valid_description(result: PhaseResult) -> str | None:
-    data = (result.parsed or {}).get("data")
-    if not isinstance(data, dict):
+    ok, data = _unwrap_payload(result.parsed)
+    if not ok or not isinstance(data, dict):
         return None
     desc = str(data.get("description") or "").strip()
     return desc or None
@@ -821,8 +942,8 @@ def _parse_reason_intent(node: object, legal_fact_ids: set[str]) -> tuple[list[s
 def valid_reason(result: PhaseResult, legal_fact_ids: set[str], *,
                  max_intents: int, open_intents_empty: bool) -> tuple | str | None:
     """返回 ("complete", from_ids, desc) / ("intents", [(from_ids, desc), ...]) / "noop" / None(非法)。"""
-    data = (result.parsed or {}).get("data")
-    if not isinstance(data, dict):
+    ok, data = _unwrap_payload(result.parsed)
+    if not ok or not isinstance(data, dict):
         return None
     if not data:
         return None if open_intents_empty else "noop"
@@ -873,6 +994,8 @@ class TaskRecord:
     intent_id: str | None
     session_id: str
     started_at: float
+    timeout: float = 0.0
+    cancelled: bool = False
     future: futures.Future = field(default=None)  # type: ignore[assignment]
     proc_slot: list = field(default_factory=list)
 
@@ -917,6 +1040,10 @@ class Orchestrator:
         self.final_status: str | None = None
         self._drain_status: str | None = None
         self._handoff_done = False
+        self._conclude_attempts: dict[str, int] = {}
+        self._bootstrap_dispatches = 0
+        self._health_checked_at = 0.0
+        self._health_ok = True
         self.started_at = time.monotonic()
         # Resume must not reset the 6h wall-clock; board stores cumulative elapsed.
         self._elapsed_offset = float(self.board.get("elapsed_seconds") or 0)
@@ -990,6 +1117,14 @@ class Orchestrator:
                 prompt_name: str, values: dict[str, str],
                 intent_id: str | None, session_id: str) -> None:
         prompt = render_prompt(self.config.prompt_group, prompt_name, values)
+        if phase == "conclude":
+            # Nudge the model toward parseable output (long/multiline descriptions
+            # were observed to produce invalid JSON and failed the phase).
+            prompt += (
+                "\n\nIMPORTANT: return a SINGLE-LINE, strictly valid JSON object; "
+                "escape every newline as \\n and every quote as \\\". Keep each "
+                "description under ~900 characters."
+            )
         prompt = shrink_prompt_for_argv(
             self.run_dir, prompt, f"{task_type}-{phase}",
         )
@@ -1001,13 +1136,18 @@ class Orchestrator:
                 session_id = allocated
                 log("Cursor chat 已创建 session=%s", session_id)
             else:
-                log("create-chat 失败, 本任务将开新会话 (conclude 可能无法续上)")
+                # opencode has no create-chat. Do NOT pass a random session id:
+                # the first run must start a new session (passing an unknown id
+                # makes opencode fail with "Session not found"). The session id
+                # is captured from the NDJSON output and reused by conclude.
+                session_id = ""
+                log("create-chat 不支持, 首轮开新会话 (session 由输出捕获)")
         proc_slot: list = []
         future = self.executor.submit(
             execute_phase, worker, prompt_name, prompt, session_id, timeout, self.cwd, proc_slot,
         )
         record = TaskRecord(task_type, phase, worker, intent_id, session_id,
-                            time.monotonic(), future, proc_slot)
+                            time.monotonic(), timeout, False, future, proc_slot)
         self.tasks[future] = record
         self.event("dispatch", task=task_type, phase=phase, worker=worker.name,
                    intent=intent_id, timeout=timeout)
@@ -1035,6 +1175,8 @@ class Orchestrator:
         }
 
     def dispatch_bootstrap(self) -> bool:
+        if self._bootstrap_dispatches >= MAX_BOOTSTRAP_DISPATCHES:
+            return False
         reserved = next((i for i in open_intents(self.board) if is_bootstrap_intent(i)), None)
         if reserved is None:
             reserved = add_intent(self.board, ["origin"], BOOTSTRAP_DESCRIPTION, BOOTSTRAP_CREATOR)
@@ -1044,12 +1186,43 @@ class Orchestrator:
         worker = self.choose_worker("bootstrap")
         if worker is None or self.project_running() >= self.config.max_workers:
             return False
+        if not self._worker_healthy():
+            log("模型端点不可达, 暂缓 bootstrap 派发 (下轮重试)")
+            return False
         reserved["worker"] = worker.name
         self.event("intent_claimed", intent=reserved["id"], worker=worker.name)
         values = self._prompt_values()
+        self._bootstrap_dispatches += 1
         self._submit("bootstrap", "main", worker, "bootstrap", values,
                      reserved["id"], uuid.uuid4().hex)
         return True
+
+    def _worker_healthy(self) -> bool:
+        """Cached pre-dispatch model-endpoint probe (all task types)."""
+        now = time.monotonic()
+        if now - self._health_checked_at < HEALTH_CACHE_SECONDS:
+            return self._health_ok
+        self._health_ok = self._model_endpoint_reachable()
+        self._health_checked_at = now
+        return self._health_ok
+
+    def _model_endpoint_reachable(self, timeout: float = 3.0) -> bool:
+        """Cheap liveness probe before a long (bootstrap) task.
+
+        Avoids burning a full bootstrap timeout when the worker's model endpoint
+        is unreachable. Best-effort: on DNS/other errors that are not a clear
+        connection failure we treat the endpoint as reachable to avoid false
+        negatives.
+        """
+        host = os.environ.get("PIC_ORCHESTRATOR_HEALTH_HOST", "api.opencode.ai")
+        try:
+            with socket.create_connection((host, 443), timeout=timeout):
+                return True
+        except socket.gaierror:
+            return True  # DNS hiccup: don't block; next call decides
+        except OSError as exc:
+            log("模型端点探活失败 %s: %s", host, exc)
+            return False
 
     def dispatch_reason(self) -> bool:
         if self.reason_running or self.board["reason_rounds"] >= self.config.max_reason_rounds:
@@ -1060,6 +1233,8 @@ class Orchestrator:
             return False
         worker = self.choose_worker("reason")
         if worker is None:
+            return False
+        if not self._worker_healthy():
             return False
         self.reason_running = True
         self.board["reason_rounds"] += 1
@@ -1073,6 +1248,8 @@ class Orchestrator:
 
     def dispatch_explore(self) -> int:
         dispatched = 0
+        if not self._worker_healthy():
+            return 0
         for intent in unclaimed_intents(self.board):
             if is_bootstrap_intent(intent):
                 continue
@@ -1160,7 +1337,7 @@ class Orchestrator:
         self._maybe_finalize_drain()
 
     def _enter_conclude(self, record: TaskRecord, why: str,
-                       result: PhaseResult | None = None) -> bool:
+                       result: PhaseResult | None = None, *, fresh: bool = False) -> bool:
         worker = record.worker
         intent = self._find_intent(record.intent_id)
         if intent is None:
@@ -1172,8 +1349,8 @@ class Orchestrator:
         if record.task_type == "explore":
             values["intent_id"] = intent["id"]
             values["intent_description"] = intent["description"]
-        session_id = record.session_id
-        if result and result.session_id:
+        session_id = "" if fresh else record.session_id
+        if not fresh and result and result.session_id:
             session_id = result.session_id
         self.event("conclude_enter", task=record.task_type, intent=intent["id"], reason=why)
         log("%s 进入二阶段收尾 (%s)", intent["id"], why)
@@ -1189,6 +1366,12 @@ class Orchestrator:
                 result: PhaseResult = fut.result()
             except Exception as exc:  # worker 线程自身异常, 按命令失败处理
                 result = PhaseResult(1, False, "", f"orchestrator thread error: {exc}", None, 0.0, None)
+            if record.cancelled:
+                intent = self._find_intent(record.intent_id)
+                if intent is not None and intent["worker"] is not None:
+                    self._release_intent(intent, "cancelled")
+                log("任务已取消 task=%s/%s worker=%s", record.task_type, record.phase, record.worker.name)
+                continue
             handler = {
                 ("bootstrap", "main"): self._reap_bootstrap_main,
                 ("bootstrap", "conclude"): self._reap_fact_conclude,
@@ -1219,6 +1402,12 @@ class Orchestrator:
                 return
         # 直接失败(拒绝/命令失败)不进二阶段; 超时不算直接失败
         if not result.timed_out and (result.exit_code != 0 or _accepted(result) is False):
+            log(
+                "bootstrap fail exit=%s accepted=%s stdout=%s stderr=%s",
+                result.exit_code, _accepted(result),
+                (result.stdout or "").replace("\n", " ")[:600],
+                (result.stderr or "").replace("\n", " ")[:400],
+            )
             self._note_failure(record.worker, result)
             self._release_intent(intent, "bootstrap rejected/failed")
             return
@@ -1239,8 +1428,37 @@ class Orchestrator:
                     log("bootstrap_conclude 忽略 complete, 只收 fact")
                 self._conclude_intent(intent, record.worker.name, desc)
                 return
+        # DIAG: capture why the conclude result was rejected.
+        log(
+            "DIAG conclude fail exit=%s timed_out=%s accepted=%s parsed=%s session=%s",
+            result.exit_code, result.timed_out, _accepted(result),
+            str(result.parsed)[:400], record.session_id,
+        )
+        log("DIAG conclude stdout=%s", (result.stdout or "").replace("\n", " ")[:1200])
+        log("DIAG conclude stderr=%s", (result.stderr or "").replace("\n", " ")[:1200])
+        try:
+            (self.run_dir / "diag_conclude_stdout.txt").write_text(result.stdout or "", encoding="utf-8")
+            (self.run_dir / "diag_conclude_stderr.txt").write_text(result.stderr or "", encoding="utf-8")
+        except OSError:
+            pass
         self._note_failure(record.worker, result)
-        self._release_intent(intent, "bootstrap_conclude failed")
+        self._retry_or_release_conclude(record, intent, "bootstrap_conclude failed")
+
+    def _retry_or_release_conclude(self, record: TaskRecord, intent: dict, release_reason: str) -> None:
+        """Bounded conclude retries; never re-run the long bootstrap.
+
+        Mirrors Cairn: a failed bootstrap/conclude must not restart bootstrap.
+        Retry conclude with a fresh session; once exhausted, release the intent
+        (the run will drain rather than burn another bootstrap timeout).
+        """
+        n = self._conclude_attempts.get(intent["id"], 0) + 1
+        self._conclude_attempts[intent["id"]] = n
+        if n < MAX_CONCLUDE_ATTEMPTS:
+            log("conclude 重试 %d/%d (新会话) intent=%s", n, MAX_CONCLUDE_ATTEMPTS, intent["id"])
+            self._enter_conclude(record, f"retry_{n}", None, fresh=True)
+            return
+        log("conclude 重试耗尽 (%d)，放弃 intent=%s（不重跑 bootstrap）", n, intent["id"])
+        self._release_intent(intent, release_reason)
 
     def _reap_explore_main(self, record: TaskRecord, result: PhaseResult) -> None:
         intent = self._find_intent(record.intent_id)
@@ -1270,8 +1488,14 @@ class Orchestrator:
             if desc is not None:
                 self._conclude_intent(intent, record.worker.name, desc)
                 return
+        log(
+            "explore_conclude fail exit=%s timed_out=%s accepted=%s parsed=%s stdout=%s stderr=%s",
+            result.exit_code, result.timed_out, _accepted(result), str(result.parsed)[:300],
+            (result.stdout or "").replace("\n", " ")[:600],
+            (result.stderr or "").replace("\n", " ")[:400],
+        )
         self._note_failure(record.worker, result)
-        self._release_intent(intent, "explore_conclude failed")
+        self._retry_or_release_conclude(record, intent, "explore_conclude failed")
 
     def _reap_reason(self, record: TaskRecord, result: PhaseResult) -> None:
         self.reason_running = False
@@ -1356,8 +1580,7 @@ class Orchestrator:
         prev = self._drain_status
         if prev is None or rank.get(status, 0) > rank.get(prev, 0):
             self._drain_status = status
-            log("进入收尾 status=%s running=%d (等待进行中任务结束, 不杀进程)",
-                status, len(self.tasks))
+            log("进入收尾 status=%s running=%d", status, len(self.tasks))
             self.event("run_draining", status=status, running=len(self.tasks))
         self._maybe_finalize_drain()
 
@@ -1380,10 +1603,7 @@ class Orchestrator:
         self._handoff_check_mate()
 
     def _write_handoff(self, payload: dict) -> None:
-        tmp = self.run_dir / "handoff.json.tmp"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.run_dir / "handoff.json")
+        _atomic_write_text(self.run_dir / "handoff.json", json.dumps(payload, ensure_ascii=False, indent=2))
 
     def _handoff_check_mate(self) -> None:
         """Harvest P5 YAML and --phase-end so the control session can start P6."""
@@ -1515,7 +1735,8 @@ class Orchestrator:
         self._sync_elapsed()
         running = [
             {"task": t.task_type, "phase": t.phase, "worker": t.worker.name,
-             "intent": t.intent_id, "elapsed": round(time.monotonic() - t.started_at, 1)}
+             "intent": t.intent_id, "elapsed": round(time.monotonic() - t.started_at, 1),
+             "started_at": t.started_at, "timeout": t.timeout}
             for t in self.tasks.values()
         ]
         status = {
@@ -1538,12 +1759,25 @@ class Orchestrator:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(status, fh, ensure_ascii=False, indent=2)
         os.replace(tmp, self.run_dir / "status.json")
+        try:
+            dfd = os.open(str(self.run_dir), os.O_DIRECTORY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError:
+            pass
 
     # ---- 主循环 ----------------------------------------------------------
 
     def tick(self) -> None:
         self.reap()
         self.merge_inbox()
+        if self._cancel_file_requested() and not self.stop_requested:
+            log("检测到取消文件, 终止在跑任务并收尾")
+            self.stop_requested = True
+            self._cancel_all_tasks("cancel_file", wait=False)
+        self._watchdog_stuck_tasks()
         if self.board["status"] != "active":
             return
         if self.stop_requested:
@@ -1599,8 +1833,58 @@ class Orchestrator:
         return self.final_status or self.board["status"]
 
     def request_stop(self, *_args) -> None:
-        log("收到停止信号, 等待进行中任务结束后收尾 (不杀进程)...")
+        log("收到停止信号, 终止在跑任务并收尾...")
         self.stop_requested = True
+        self._cancel_all_tasks("stop_requested", wait=False)
+
+    def _signal_task(self, record: TaskRecord, sig: int) -> None:
+        for proc in list(record.proc_slot):
+            try:
+                os.killpg(proc.pid, sig)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+
+    def _terminate_task(self, record: TaskRecord, reason: str, *, wait: bool = True) -> None:
+        """Cancel a running task: mark cancelled and kill its process group."""
+        if record.cancelled:
+            return
+        record.cancelled = True
+        self.event("task_cancelled", task=record.task_type, phase=record.phase,
+                   worker=record.worker.name, reason=reason)
+        self._signal_task(record, signal.SIGTERM)
+        if not wait:
+            return
+        procs = list(record.proc_slot)
+        if not procs:
+            return
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if all(p.poll() is not None for p in procs):
+                return
+            time.sleep(0.2)
+        self._signal_task(record, signal.SIGKILL)
+
+    def _cancel_all_tasks(self, reason: str, *, wait: bool = True) -> None:
+        for record in list(self.tasks.values()):
+            self._terminate_task(record, reason, wait=wait)
+
+    def _watchdog_stuck_tasks(self) -> None:
+        """Safety net: kill tasks that outlived their timeout + grace."""
+        now = time.monotonic()
+        for record in list(self.tasks.values()):
+            if record.future is not None and record.future.done():
+                continue
+            if not record.timeout:
+                continue
+            budget = record.timeout + STUCK_TASK_GRACE_SECONDS
+            if now - record.started_at > budget:
+                log("看护终止超时任务 task=%s/%s worker=%s elapsed=%.0fs budget=%.0fs",
+                    record.task_type, record.phase, record.worker.name,
+                    now - record.started_at, budget)
+                self._terminate_task(record, "watchdog_timeout")
+
+    def _cancel_file_requested(self) -> bool:
+        return Path(os.environ.get("ORCH_CANCEL_FILE", "/work/CANCEL_P5")).is_file()
 
 
 # --------------------------------------------------------------------------

@@ -596,6 +596,14 @@ def _update_session_meta(
             "sessions": [],
             "last_completed": None,
         }
+    # Legacy `_session_meta.yaml` may only carry `current_session` (no
+    # `sessions`/`schema_version`). Normalize so updates never KeyError.
+    meta.setdefault("schema_version", SESSION_SCHEMA_VERSION)
+    meta.setdefault("current_session", None)
+    meta.setdefault("sessions", [])
+    if not isinstance(meta.get("sessions"), list):
+        meta["sessions"] = []
+    meta.setdefault("last_completed", None)
 
     # Update project name (use provided or keep existing)
     if project_name:
