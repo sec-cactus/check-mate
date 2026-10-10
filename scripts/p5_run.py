@@ -245,10 +245,19 @@ Required:
 1. Read {skill}/SKILL.md
 2. Read {skill}/WORKFLOW.md
 3. Read {skill}/phases/P6-RISK-VALIDATION.md
-4. Execute P6 fully (Gate A then Gate B). Write YAML then MD under the session data/reports dirs. Run:
+4. Set up the Gate B lab once, before validating any VULN:
+   python3 {skill}/scripts/p6_lab.py --root {root} --setup
+   This detects the target stack, installs any missing toolchain, and copies the harness kit
+   (peer_recorder.py, run_gateb.sh, asan_wrap.sh, per-stack recipe) into the session p6-lab/.
+   The compilers (gcc/clang/cmake, go, javac+maven, php+composer, node, python) and package
+   mirrors are already in this image, so "no compiler for this stack" is NOT a pending reason.
+   Prefer in-tree tests (go test / pytest / ctest / mvn test / composer test / npm test);
+   write a custom driver only when no in-tree test reaches the sink. A missing toolchain is
+   pending only after a real install attempt, with the command and stderr in prerequisites.
+5. Execute P6 fully (Gate A then Gate B). Write YAML then MD under the session data/reports dirs. Run:
    python3 {skill}/scripts/phase_data.py --phase-end --phase 6 --root {root}
-5. Then read {skill}/phases/P7-MITIGATION-PLANNING.md and complete P7 + --phase-end --phase 7.
-6. Then read {skill}/phases/P8-REPORT-GENERATION.md and complete P8 + --phase-end --phase 8.
+6. Then read {skill}/phases/P7-MITIGATION-PLANNING.md and complete P7 + --phase-end --phase 7.
+7. Then read {skill}/phases/P8-REPORT-GENERATION.md and complete P8 + --phase-end --phase 8.
 
 If {inv} is missing, run this first, then continue P6:
   python3 {skill}/scripts/p5_harvest.py --run-dir {run_dir} --data-dir {data} --reports-dir {reports}

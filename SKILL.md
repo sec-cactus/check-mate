@@ -223,6 +223,11 @@ P5 exception: run `scripts/p5_run.py --run-dir …` (you may background it). By 
             │   └── P8_coverage_validation.yaml     ← Coverage metrics
             ├── reports/                       ← WORKING REPORTS
             │   └── (phase reports during execution)
+            ├── p6-lab/                        ← P6 Gate B lab (not a deliverable)
+            │   ├── peer_recorder.py            ← Loopback peer / sink recorder
+            │   ├── run_gateb.sh                ← BUILD → PEER → DRIVER → OBSERVE
+            │   ├── asan_wrap.sh                ← ASan / Valgrind wrapper
+            │   └── notes/                      ← Build logs, fixtures, captures
             └── data/P8R_manifest.yaml         ← P8R manifest (--detailed only)
 ```
 
@@ -461,6 +466,8 @@ Post-P8 (Optional):
 | @fact-graph/ | P5 fact-graph orchestrator, prompts/p5, UI |
 | @scripts/p5_run.py | P5 wrapper: orchestrator + harvest + auto P6 |
 | @scripts/p5_harvest.py | P5 board.json → vulnerability YAML |
+| @scripts/p6_lab.py | P6 Gate B lab: detect stack, provision tools, scaffold harness |
+| @templates/p6-lab/ | Gate B harness kit: peer recorder, runner contract, per-stack recipes |
 
 ---
 

@@ -481,6 +481,8 @@ All findings (F-P1-xxx, F-P2-xxx, F-P3-xxx, GAP-xxx, T-xxx) must be:
 
 Empty "environment insufficient" is not a status. Compiling Origin, installing documented deps, starting a local process, and writing a fake peer are **P6's job**, not a pending reason.
 
+**The lab box already has the toolchains.** C/C++ (gcc/g++/clang/cmake/autotools, ASan, valgrind, gdb, ccache, common `-dev` headers), Go, Java 17 + Maven, PHP + Composer, Node, and Python are baked into the check-mate image, with reachable mirrors for Go modules, Maven, Composer, npm and pip. "No compiler for this stack" is **not** a pending reason for any of them. For rare stacks (Rust, Ruby, .NET) run `python3 {skill}/scripts/p6_lab.py --root {root} --provision <stack>` first.
+
 ---
 
 ## Gate A / Gate B (P6 validation)
@@ -492,6 +494,8 @@ Re-read the cited file:line on **this checkout**. Confirm attacker-controlled in
 
 **Gate B — dynamic (default for P0/P1)**  
 Run the Origin-built binary (or the project's own test harness) so the cited sink actually executes. Prefer in-tree tests (qtest, iotest, pytest, go test). `poc_code` may be a **local harness command**; it must not be a packaged exploit, and it must not target hosts other than this Origin.
+
+A harness has four parts: **BUILD** (compile Origin, instrumented), **PEER** (a local stand-in for the non-Origin party, if the sink needs one), **DRIVER** (attacker-controlled input reaching the sink), **OBSERVE** (proof the cited sink ran). The scaffold for these lives in the image — see [Lab provisioning & harness](#lab-provisioning--harness) below.
 
 ```text
 Gate A fail → excluded
@@ -525,6 +529,71 @@ Not pending: "not compiled yet", "too heavy to boot a full guest" when a unit/qt
 | `poc_code` | Optional; local command/script against Origin only |
 
 `verified` without `observation` (or non-empty `actual_result`) is a WARNING at `--phase-end`.
+
+---
+
+## Lab provisioning & harness
+
+Gate B is **build Origin → stand up a lab → drive the vulnerable path → prove the cited sink ran**. The mechanical parts are scaffolded in the image so P6 spends its budget on analysis, not on re-inventing a harness.
+
+### 0. Detect, provision, scaffold
+
+Run this once per session, before touching any VULN:
+
+```bash
+cd /work/Risk_Assessment_Report/.phase_working/{SESSION_ID}
+python3 {skill}/scripts/p6_lab.py --root /work --setup
+```
+
+- `--detect` reports which stacks the checkout uses, whether each toolchain is present, and the in-tree test command to try first.
+- `--provision <stack>` apt-installs a toolchain the image does not bake in (rust, ruby, …). Only then may a missing toolchain be a pending prerequisite.
+- `--scaffold <stack>` copies the harness kit into `p6-lab/`: `peer_recorder.py`, `run_gateb.sh`, `asan_wrap.sh`, and the per-stack `RECIPE.md`.
+
+### 1. Prefer in-tree tests
+
+Most projects already ship a test that enters the sink. That is the cheapest and most reproducible Gate B:
+
+| Stack | First thing to try |
+|-------|--------------------|
+| Go | `go test ./pkg/... -run <Test>` / `go test -fuzz=Fuzz<X> -fuzztime=30s` |
+| Java | `mvn -B test -Dtest=<Class>#<method>` |
+| PHP | `composer test` / `vendor/bin/phpunit --filter <name>` |
+| Node | `npm test -- --testNamePattern <name>` |
+| Python | `python3 -m pytest tests/<file>::<test> -v` |
+| C/C++ | `ctest --output-on-failure` (or the project's own qtest/iotest) |
+
+Write a custom driver only when no in-tree test reaches the sink.
+
+### 2. The harness contract
+
+When a custom driver is needed, fill the four variables in `p6-lab/run_gateb.sh`:
+
+```bash
+BUILD_CMD='./configure --with-cc-opt="-fsanitize=address -g -O1" && make -j"$(nproc)"'
+PEER_CMD="python3 peer_recorder.py --mode http --port 8090 --log peer_hits.log --body-size 16777216"
+DRIVER_CMD="python3 driver.py"
+OBSERVE_CMD="grep -m1 -A15 'ERROR: AddressSanitizer' asan_logs/asan.* 2>/dev/null; cat peer_hits.log"
+./run_gateb.sh
+```
+
+`run_gateb.sh` exits **0** sink reached, **1** ran but sink not reached, **2** setup blocked, and prints a `RESULT:` line you can quote as `observation`.
+
+| Part | Question | Artifact |
+|------|----------|----------|
+| **BUILD** | Does Origin compile here, instrumented? | `configure`/`cmake`/`go build`/`mvn package`/`composer install` |
+| **PEER** | Who is the non-Origin party? | `peer_recorder.py` on 127.0.0.1 (HTTP or raw TCP), or none for a pure-function sink |
+| **DRIVER** | What attacker input reaches the sink? | client script, fuzz target, or in-tree test name |
+| **OBSERVE** | What proves the sink ran? | ASan frame, peer hit line, panic/exception frame, status code |
+
+### 3. Rules
+
+- **Loopback only.** Every harness binds or targets `127.0.0.1`. No traffic to any host other than this Origin.
+- **Instrument memory-safety targets.** C/C++ builds go through `asan_wrap.sh` (`ASan` build flags + wrapper). Without ASan a use-after-free corrupts silently and `verified` cannot be claimed honestly. Valgrind is the fallback for toolchains without ASan.
+- **Sweep parameters for race/ordering sinks.** A single attempt rarely aligns the interleaving. The nginx run needed ~54 combinations of (body size, read threshold, delay) before the UAF fired. Vary a small parameter space and check for a new report each iteration.
+- **`verified` needs the sink named.** The observation must contain the cited `file:function`, or a peer line proving the sink's output was produced. A driver that ran and printed nothing is exit 1, not `verified`.
+- **The lab is not a deliverable.** `p6-lab/` is scratch. Quote the `harness` command and the observation in the YAML; never paste exploit source into published Markdown.
+
+Full recipes per stack: `{skill}/templates/p6-lab/stacks/<stack>/README.md`. Harness kit overview: `{skill}/templates/p6-lab/README.md`.
 
 ---
 
