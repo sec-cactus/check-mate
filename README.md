@@ -2,408 +2,203 @@
 
 # check-mate v4.0.0
 
-AI-native automated software risk analysis skill. LLM-driven, code-first 8-phase assessment. Phase 5 finds vulnerabilities via a fact-graph (check-mate), not STRIDE threat enumeration.
+AI-native, LLM-driven software risk assessment skill. check-mate runs a code-first, 8-phase assessment over a real checkout and produces a professional risk report. **P5 discovers vulnerabilities with a fact-graph blackboard** instead of enumerating STRIDE threats; the result is a concrete `VULN-xxx` inventory, not a threat list.
 
-## What's New in v3.2.0
+- Repository: <https://github.com/sec-cactus/check-mate>
+- License: BSD-3-Clause
+- Skill entry point: `SKILL.md` (invoke as `/check-mate`)
+- Version: see [`VERSION`](VERSION) and [`CHANGELOG.md`](CHANGELOG.md)
 
-- **Tool-assisted analysis**: Integrated Luoshu (14 MCP), Ghidra (18 MCP), CodeQL (65 MCP), Joern (15 CWE queries) for deep code and binary analysis
-- **Complex system support**: DFD auto-generation, CFG/DFG analysis, N-hop call chain tracing, semantic code search
-- **Binary reverse engineering**: Ghidra decompilation, radare2 recon, call graphs and cross-references
-- **Automated vulnerability detection**: Joern CWE queries for C/C++, CodeQL security suites
-- **Attack chain verification**: Luoshu call chains + Ghidra decompilation + Joern taint analysis
-- **Explicit phase validation**: Replaced hook-based validation with portable `--phase-end` calls
-- **Tool capabilities matrix**: New `knowledge/tool-capabilities.yaml` for runtime tool discovery
-- 3 new reference documents in `references/` for on-demand tool guidance
-- agentskills.io multi-agent platform compatibility (Claude Code, Codex CLI, IDE extensions)
+## What's new in v4.0.0
 
-See [CHANGELOG.md](CHANGELOG.md) for full version history.
+- **P5 rebuilt around fact-graph.** STRIDE enumeration is gone. P5 runs a vendored blackboard orchestrator (`fact-graph/`) with bootstrap → reason → explore workers and harvests confirmed vulnerabilities into `P5_vulnerability_inventory.yaml` (`VULN-001`, `VULN-002`, …). An empty inventory is a valid outcome; empty output is never silently treated as "done".
+- **P5 → P6 handoff.** `scripts/p5_run.py` wraps the orchestrator: on *any* terminal (completed / stopped / SIGTERM / budget / crash) it harvests the board, runs `--phase-end --phase 5`, then starts a continuation agent for P6 → P7 → P8 (default P6 timeout 48h).
+- **P5 UI.** `fact-graph/ui/serve.py` serves the live board; `p5_run.py` starts it and stops it when P5 ends.
+- **P6 validation gates.** Gate A (static path on this checkout) then Gate B (dynamic sink on a lab built from Origin). P6 is expected to build the target and run a harness, not to declare "environment insufficient".
+- **Tool-assisted analysis** (carried from v3.2.0): Luoshu, Ghidra, CodeQL and Joern capabilities are described in `knowledge/tool-capabilities.yaml` with references under `references/`.
+- **opencode worker support.** P5 workers can run Cursor CLI `agent` or `opencode` (NDJSON streaming, session resume).
+- **Docker image.** `Dockerfile` ships the skill, the `opencode` CLI, and Gate B toolchains for C/C++, Go, Java/Maven, PHP/Composer, Node/npm and Python.
 
-## What's New in v3.0.2
+## Requirements
 
-- Major system architecture refactoring, improved security analysis depth and path coverage
-- Backported SM2 state machine from next-gen AI-Native penetration testing system named "Cobweb" for problem-solving in depth
-- Added multi-version task history and precise structured phase outputs for CI/CD integration
-- Optimized context engineering and data disclosure, ~35% token reduction
+### Host installation
 
-See [CHANGELOG.md](CHANGELOG.md) for full version history.
+- Python **3.11+** (the fact-graph runner and phase scripts)
+- `git`, `curl`, `bash`
+- One agent CLI on `PATH`:
+  - Cursor CLI `agent` (preferred by `scripts/p5_run.py`), or
+  - `opencode` (Node.js 22+; used by the bundled `fact-graph/config.p5.toml`)
+- Docker (recommended) **or** host toolchains for P6 Gate B. The Docker image already includes the common stacks; rare stacks (Rust, Ruby, .NET, …) are installed on demand by `scripts/p6_lab.py --provision`.
+- Network access to the target's package mirrors and to your LLM provider.
+
+### Docker
+
+- Docker Engine
+- `opencode` credentials mounted read-only at runtime (`~/.local/share/opencode/auth.json`); never bake keys into the image.
 
 ## Installation
 
-### Option 1: Global Installation (Recommended)
+### Claude Code / Codex CLI / agentskills.io
 
 ```bash
-# Clone to global skills directory
-git clone https://github.com/fr33d3m0n/threat-modeling.git \
+# Global skill (recommended)
+git clone https://github.com/sec-cactus/check-mate.git \
     ~/.claude/skills/check-mate
-```
 
-### Option 2: Project-Local Installation
-
-```bash
-# Clone to project's .claude/skills directory
+# Project-local
 mkdir -p .claude/skills
-git clone https://github.com/fr33d3m0n/threat-modeling.git \
+git clone https://github.com/sec-cactus/check-mate.git \
     .claude/skills/check-mate
 ```
 
-### Requirements
+The skill resolves its own directory through `SKILL_PATH` / `CLAUDE_SKILL_DIR`; helper scripts use `${SKILL_PATH:-$CLAUDE_SKILL_DIR}` so they work across runtimes.
 
-- Claude Code CLI
-- Python 3.10+
-- SQLite3 (for knowledge base queries)
+### Docker image
 
-## Quick Start
-
-1. **Start Claude Code** in your target project directory:
-   ```bash
-   cd /path/to/your/project
-   claude
-   ```
-
-2. **Invoke the skill** with a simple prompt:
-   ```
-   /check-mate Perform a complete threat model analysis on @.
-   ```
-
-3. **Follow the 8-phase workflow** - Claude will guide you through each phase.
-
-## Usage Modes
-
-The skill supports **6 flexible application modes** beyond the standard 8-phase workflow:
-
-### Mode 1: Complete Workflow (Standard)
-
-Full 8-phase threat modeling for codebases.
-
-```
-/threat-modeling Perform a complete threat model analysis on @/path/to/project
-
-Project context:
-- This is an e-commerce platform backend API service
-- Built with Django REST Framework
-- User data includes PII and payment information
-
-Focus areas: Authentication mechanisms, payment flow, API security
-```
-
-### Mode 2: Knowledge Base Consultation
-
-Use as security consulting resource without executing complete workflow.
-
-```
-Query complete information for CWE-89 (SQL Injection),
-including attack patterns, testing methods, and mitigations
-```
-
-**Response includes**: CWE overview, related CAPEC patterns, WSTG testing steps, ASVS requirements, mitigation examples.
-
-### Mode 3: Deep Vulnerability Analysis
-
-In-depth analysis of specific vulnerabilities or code snippets.
-
-```
-Analyze SSRF risk in this code, construct attack path and design POC
-[Code snippet]
-```
-
-**Response includes**: Vulnerability mechanism, attack path, POC design, CWE/CAPEC/ATT&CK mapping.
-
-### Mode 4: Security Test Generation
-
-Generate test cases based on security standards.
-
-```
-Generate WSTG-based security test cases for this API endpoint
-```
-
-**Response includes**: Authentication, authorization, input validation, session management test cases with payloads.
-
-### Mode 5: Forward Integration (Design Phase)
-
-Pre-emptive threat modeling during design without waiting for code.
-
-```
-Conduct a design-phase security review of this API specification
-[OpenAPI specification]
-```
-
-**Response includes**: DFD from API endpoints, trust boundaries, likely attack surface, design recommendations. Full check-mate still uses fact-graph P5 on a checkout, not STRIDE enumeration.
-
-### Mode 6: Backward Integration (Penetration Testing)
-
-Attack path and POC design support for pentesting.
-
-```
-I found JWT signature verification bypass in the target system,
-help construct complete attack chain
-```
-
-**Response includes**: Vulnerability confirmation, attack chain, POC payload, ATT&CK mapping, report template.
-
-## Mode Selection Guide
-
-| Mode | Input | Output | When to Use |
-|------|-------|--------|-------------|
-| **Complete Workflow** | Codebase | Full threat report | Development / Pre-release |
-| **KB Consultation** | Question | Knowledge response | Any stage |
-| **Vulnerability Analysis** | Code / Description | Attack path + POC | Code review / Pentest |
-| **Test Generation** | Target description | Test checklist | Testing phase |
-| **Forward Integration** | Design docs | Design-phase analysis | Design phase |
-| **Backward Integration** | Found vulnerability | Attack chain + Plan | Penetration testing |
-
-## Command Line Flags
-
-| Flag | Description |
-|------|-------------|
-| `--debug` | Publish internal YAML data files and evaluation reports |
-| `--lang=xx` | Set output language (en, zh, ja, ko, es, fr, de, pt, ru) |
-
-**Examples**:
 ```bash
-/check-mate @my-project                    # Default mode
-/check-mate @my-project --debug            # With internal data
-/check-mate @my-project --lang=zh --debug  # Chinese output with debug
+docker build -t check-mate .
+docker run --rm -it -v "$PWD:/work" check-mate
+# inside the session: /check-mate
 ```
 
-## Advanced Scenarios (Extended Prompts)
+Headless with opencode:
 
-Beyond the standard 8-phase workflow, use these extended prompts for deeper security analysis:
-
-### Scenario 1: Complete Interface & Data Flow Discovery
-
-Comprehensive discovery and risk analysis of all system interfaces.
-
-```
-/threat-modeling @/path/to/project
-
-Perform complete interface and data flow discovery analysis:
-
-1. Comprehensive discovery of all system interfaces:
-   - User interaction interfaces (Web UI, CLI, Mobile)
-   - External APIs (REST, GraphQL, gRPC, WebSocket)
-   - System interfaces (File system, Database, Message queue)
-   - Internal services (Microservice calls, RPC, Event bus)
-
-2. Build complete data flow diagram:
-   - Annotate all data entry and exit points
-   - Identify sensitive data flow paths
-   - Mark trust boundary crossing points
-
-3. Risk analysis for each interface:
-   - Input validation risks
-   - Authentication/authorization risks
-   - Data leakage risks
-   - Injection attack risks
-
-Output format: Complete interface inventory sorted by risk level, with CWE mapping and CVSS scores
+```bash
+docker run --rm \
+  -v "$PWD:/work" \
+  -v ~/.local/share/opencode/auth.json:/root/.local/share/opencode/auth.json:ro \
+  check-mate opencode run -m opencode-go/deepseek-v4-flash --auto --dir /work -- \
+    "Read /opt/check-mate/SKILL.md and run check-mate on /work"
 ```
 
-### Scenario 2: Attack Tree, POC Generation & Pentest Plan
+## Quick start
 
-Deep attack chain analysis with exploit POC generation and penetration testing plan.
-
-```
-/threat-modeling @/path/to/project --debug
-
-Based on discovered security issues, perform deep attack analysis:
-
-1. Attack tree construction:
-   - Build attack tree for each high-risk threat
-   - Analyze attack prerequisites and dependencies
-   - Calculate attack success probability and impact scope
-
-2. Attack chain analysis:
-   - Identify multi-step attack paths (Initial Access → Execution → Persistence → Exfiltration)
-   - Map to MITRE ATT&CK tactics and techniques
-   - Mark critical pivot points in attack chain
-
-3. Exploit POC generation:
-   - Generate POC code for each exploitable vulnerability
-   - Include payload construction, trigger conditions, expected results
-   - Provide safe testing methods (avoid destructive operations)
-
-4. Penetration testing plan:
-   | Issue ID | Vulnerability | Test Case | Test Steps | POC | Recommended Tools |
-   |----------|---------------|-----------|------------|-----|-------------------|
-
-Output: Complete penetration testing plan document, ready for security testing execution
+```text
+/check-mate Perform a complete risk assessment on @/path/to/project
 ```
 
-### Scenario 3: Docker Test Environment & Automated Verification
+Useful flags:
 
-Set up isolated test environment and execute penetration testing plan.
+| Flag | Description | Default |
+|------|-------------|---------|
+| `--debug` | Publish internal YAML, KB queries, coverage checks and the evaluation report | OFF |
+| `--lang=xx` | Output language: `en, zh, ja, ko, es, fr, de, pt, ru` | Auto-detect |
+| `--detailed` | Run optional P8R per-vulnerability deep reports after P8 | OFF |
 
-```
-/threat-modeling @/path/to/project
+Examples:
 
-Set up test environment and execute penetration test verification:
-
-1. Environment analysis:
-   - Parse project's docker-compose.yml / Dockerfile
-   - Identify required service dependencies (database, cache, message queue)
-   - Analyze default configuration and environment variables
-
-2. Docker test environment construction:
-   - Generate isolated test environment docker-compose.test.yml
-   - Configure network isolation and port mapping
-   - Prepare test data and initialization scripts
-   - Integrate security testing tool containers (OWASP ZAP, Nuclei, SQLMap)
-
-3. Automated test execution:
-   - Execute generated penetration testing plan
-   - Collect test results and evidence screenshots
-   - Verify vulnerability exploitability
-
-4. Test report:
-   - Vulnerability confirmation status (Confirmed / Not Exploitable / False Positive)
-   - Actual risk assessment adjustment
-   - Reproduction steps and evidence chain
-
-Output: Test environment config files + Automated test scripts + Test results report
+```text
+/check-mate @my-project
+/check-mate @my-project --lang=zh --debug
+/check-mate @my-project --detailed
 ```
 
-### Scenario 4: Attack Chain Visualization & POC Optimization
+## Workflow
 
-Comprehensive attack chain analysis with visualization and optimized exploitation.
-
-```
-/threat-modeling @/path/to/project --debug
-
-Complete attack chain analysis and visualization:
-
-1. Attack graph construction:
-   - Build complete system attack graph
-   - Nodes: Assets, vulnerabilities, attack techniques
-   - Edges: Attack paths, prerequisites, success probability
-
-2. Critical path analysis:
-   - Identify shortest attack path (from entry to core assets)
-   - Identify highest success rate path
-   - Identify attack chain with maximum impact scope
-
-3. POC optimization combination:
-   - Tool chain optimization (Recon → Exploit → Post-Exploit)
-   - Automated attack script generation
-   - One-click vulnerability verification workflow
-
-4. Visualization output:
-   - Mermaid format attack tree diagram
-   - Attack path heatmap
-   - Risk-impact matrix diagram
-   - ATT&CK Navigator mapping
-
-Output format:
-- Attack graph Markdown (with Mermaid diagrams)
-- Optimized POC toolkit
-- Risk visualization dashboard data
+```text
+P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8 (→ P8R)
 ```
 
-### Quick Reference: Extended Prompts
+| Phase | Focus | Main output |
+|-------|-------|-------------|
+| **P1** | Project understanding: modules, entry points, call flow | `P1_project_context.yaml` |
+| **P2** | DFD / data-flow and call-flow analysis | `P2_dfd_elements.yaml` |
+| **P3** | Trust-boundary evaluation | `P3_trust_boundaries.yaml` |
+| **P4** | Security design review across 16 domains | `P4_security_design_review.yaml` |
+| **P5** | **Vulnerability discovery via fact-graph** | `P5_vulnerability_inventory.yaml` |
+| **P6** | Risk validation: Gate A static path, Gate B dynamic lab | `P6_risk_validation.yaml` |
+| **P7** | Mitigation planning | `P7_mitigation_plan.yaml` |
+| **P8** | Final report generation | `Risk_Assessment_Report/` |
+| **P8R** | Optional detailed per-vulnerability reports (`--detailed`) | Per-VR reports |
 
-| Scenario | Focus | Key Output |
-|----------|-------|------------|
-| **Interface Discovery** | All interfaces + Data flows | Risk-ranked interface inventory |
-| **Attack Tree & POC** | Attack chains + Exploits | Pentest plan with POC code |
-| **Docker Test Env** | Isolated testing | Test environment + Auto scripts |
-| **Attack Visualization** | Visual analysis | Attack graphs + Heatmaps |
+The phase contracts live in [`WORKFLOW.md`](WORKFLOW.md) and [`phases/`](phases/). P5 is controlled by [`phases/P5-VULNERABILITY-DISCOVERY.md`](phases/P5-VULNERABILITY-DISCOVERY.md); the STRIDE matrix is kept only as reference language for P4/P8, not as a P5 completion rule.
 
-## Output Structure
+### P5: fact-graph in one minute
 
-```
+- The orchestrator is vendored in [`fact-graph/`](fact-graph/) and is **not** a standalone skill.
+- Config template: [`fact-graph/config.p5.toml`](fact-graph/config.p5.toml) — copy it into the run directory and set `runtime.cwd` to the absolute project path.
+- Workers are independent LLM quotas (`[[worker]]`). `fact-graph/config.p5.toml` defaults to `opencode` with `OPENCODE_MODEL=opencode-go/deepseek-v4-flash`; Cursor CLI `agent` is also supported.
+- Default guards: `max_workers = 4` (1 reasoner + up to 3 explorers), `max_reason_rounds = 1000000`, `wallclock_budget = 10800` seconds (3h). The budget is configurable; on expiry the run drains in-flight workers, harvests, and continues to P6.
+- Every terminal harvests `P5_vulnerability_inventory.yaml` and runs `--phase-end --phase 5`. A stopped run with no inventory falls back to claimed fact-graph entries; zero vulnerabilities is valid.
+
+### P6: Gate A / Gate B
+
+- **Gate A** proves the source path statically on this checkout.
+- **Gate B** proves the sink dynamically on a lab built from Origin.
+- P6/P7/P8 conserve the vulnerability count and join on `vuln_refs`.
+- The Docker image bakes compilers and dev headers for common stacks; `scripts/p6_lab.py --provision` installs rarer toolchains from the same Debian mirror layer.
+
+## Output layout
+
+```text
 {PROJECT_ROOT}/
-├── Risk_Assessment_Report/           # Final reports (P8)
-│   ├── {PROJECT}-RISK-ASSESSMENT-REPORT.md
-│   ├── {PROJECT}-RISK-INVENTORY.md
-│   ├── {PROJECT}-PENETRATION-TEST-PLAN.md
+├── Risk_Assessment_Report/                 # Final deliverables (P8)
+│   ├── *-RISK-ASSESSMENT-REPORT.md
+│   ├── *-RISK-INVENTORY.md
+│   ├── *-PENETRATION-TEST-PLAN.md
 │   └── ...
-└── .phase_working/{SESSION_ID}/      # Working data
-    ├── data/                         # YAML phase data
+└── .phase_working/{SESSION_ID}/
+    ├── data/                               # YAML phase contracts
     │   ├── P1_project_context.yaml
     │   ├── P2_dfd_elements.yaml
-    │   └── ...
-    └── reports/                      # Markdown reports
-        ├── P1-PROJECT-UNDERSTANDING.md
-        └── ...
+    │   ├── ...
+    │   └── P5_vulnerability_inventory.yaml
+    └── reports/                            # Per-phase Markdown
 ```
 
-## Script Commands
+## Repository layout
 
-### Knowledge Base Queries
-
-```bash
-# STRIDE threat patterns
-python scripts/unified_kb_query.py --stride spoofing
-
-# Security controls
-python scripts/unified_kb_query.py --control AUTHN
-
-# CWE information with full chain
-python scripts/unified_kb_query.py --cwe CWE-89 --full-chain
-
-# CAPEC attack patterns
-python scripts/unified_kb_query.py --capec CAPEC-66 --attack-chain
-
-# AI/LLM specific threats
-python scripts/unified_kb_query.py --all-llm
+```text
+check-mate/
+├── SKILL.md                 # Skill definition and invocation contract
+├── WORKFLOW.md              # Phase FSM, data contracts, validation gates
+├── VERSION                  # 4.0.0
+├── phases/                  # P1–P8 (+P8R) control-plane instructions
+├── fact-graph/              # Vendored P5 blackboard orchestrator + UI
+│   ├── prompts/p5/          # P5 worker prompts
+├── scripts/                 # p5_run.py, p5_harvest.py, p6_lab.py, phase_data.py, ...
+├── knowledge/               # Security KB sources + tool capability matrix
+├── references/              # On-demand tool/technique references
+├── templates/               # Report templates
+├── agents/                  # Agent definitions
+├── docs/                    # Design notes
+├── Dockerfile               # check-mate image (opencode + Gate B toolchains)
+└── docker-entrypoint.sh
 ```
 
-### Module Discovery
-
-```bash
-python scripts/module_discovery.py /path/to/project --p1-discovery
-```
-
-### Phase Data Management
-
-```bash
-# Query previous phase data
-python scripts/phase_data.py --query --phase 1 --root /path/to/project
-
-# Validate phase output
-python scripts/phase_data.py --validate --phase 2 --root /path/to/project
-
-# Initialize new session
-python scripts/phase_data.py --init --project "PROJECT-NAME" --path /path/to/project
-```
-
-## 8-Phase Workflow
-
-```
-P1 → P2 → P3 → P4 → P5 → P6 → P7 → P8
-│    │    │    │    │    │    │    └── Report Generation
-│    │    │    │    │    │    └── Mitigation Planning
-│    │    │    │    │    └── Risk Validation (POC, attack paths)
-│    │    │    │    └── Vulnerability discovery (fact-graph; VULN-xxx inventory)
-│    │    │    └── Security Design Review (16 domains)
-│    │    └── Trust Boundary Evaluation
-│    └── Call Flow & DFD Analysis (data flows, call flows)
-└── Project Understanding (modules, entry points)
-```
-
-## Knowledge Base
+## Knowledge base
 
 | Category | Coverage |
 |----------|----------|
-| Security Controls | 16 domains, 107 controls |
-| Threat Patterns | CWE/CAPEC/ATT&CK (1,900+ patterns) |
-| AI/LLM Threats | 350+ threats |
-| Compliance | OWASP ASVS, WSTG, MASTG |
-| SQLite Index | ~8 MB searchable |
+| Security controls | 16 domains, 107 controls |
+| Threat patterns | CWE / CAPEC / ATT&CK (1,900+ patterns) |
+| AI/LLM threats | 350+ threats |
+| Standards | OWASP ASVS, WSTG, MASTG |
+| Index | ~8 MB SQLite FTS index |
 
-## Project Types Supported
+Query helpers: `kb --cwe CWE-89 --full-chain`, `kb --capec CAPEC-66`, `kb --wstg-category ATHN`, `kb --all-llm` (see `SKILL.md` for the full CLI).
 
-| Type | Example Technologies | Special Focus |
-|------|---------------------|---------------|
-| Web API | Django, FastAPI, Express | Authentication, API Security |
-| Microservices | K8s, Istio, Kafka | Service Mesh, Zero Trust |
-| AI/LLM Application | Claude API, RAG, Vector DB | Prompt Injection, Model Security |
-| Mobile Backend | JWT, OAuth, Firebase | Token Security, Data Privacy |
-| Legacy System | Monolith, SOAP | Technical Debt, Migration Risks |
+## Compatibility
+
+- Claude Code
+- Codex CLI
+- agentskills.io-compatible runtimes
+- Cursor CLI `agent` and `opencode` as P5 worker CLIs
+
+## Security notes
+
+- Never commit a filled `config.toml`, `.env`, or provider credentials. `.env` is git-ignored; the Docker image expects `opencode` auth mounted read-only.
+- Gate B stands up a lab built from Origin. Only run check-mate against code you are authorized to build and test.
+- Generated reports and `.phase_working/` may contain sensitive vulnerability details; treat them as confidential.
+
+## Links
+
+- [CHANGELOG.md](CHANGELOG.md)
+- [SKILL.md](SKILL.md)
+- [WORKFLOW.md](WORKFLOW.md)
+- [fact-graph/README.md](fact-graph/README.md)
+- [Dockerfile](Dockerfile)
 
 ## License
 
-BSD-3-Clause
-
-## Repository
-
-https://github.com/fr33d3m0n/threat-modeling
+BSD-3-Clause. See [LICENSE](LICENSE).
