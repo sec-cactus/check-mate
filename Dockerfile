@@ -152,10 +152,16 @@ RUN set -eux; \
     /usr/local/go/bin/go version
 
 # opencode CLI. Installed via npm; workers inherit this binary.
+#
+# Keep this in step with the CLI on the PIC host. An older CLI here ships a
+# smaller model catalogue, and a model id the host can use may be unknown here —
+# the worker then fails its very first bootstrap call with an opaque
+# "Unexpected server error", which is exactly how research 14 was lost.
+# `pic` validates model ids against this image (pic.settings.available_models).
 RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
     && apt-get install -y --no-install-recommends nodejs \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install -g opencode-ai@1.18.21 \
+    && npm install -g opencode-ai@1.18.35 \
     && test -x "$(which opencode)" \
     && opencode --version
 
